@@ -264,7 +264,21 @@ Fix:
 - The OpenAI path in `src/ingest.ts` still works if `OPENAI_API_KEY` is set, but it is no longer needed and stays off under the cost policy.
 - Verified locally with a mocked AI binding against PostgreSQL (`scripts/test-enrich.ts`): fields written, tags normalized, quota exhaustion handled.
 - First live run enriched only 1 of 6 articles. The job had been started with `ctx.waitUntil()`, which Cloudflare cuts off about 30 s after the handler returns. It is now awaited directly, since cron invocations may run up to 15 minutes.
+- Second issue: some replies came back with no JSON ("No JSON object in model output"). Gemma 4 is a reasoning model and was spending its token budget before answering. Fix: request `response_format: json_object` (with a fallback if unsupported), raise `max_completion_tokens` to 3000, and read JSON from reasoning fields or content parts. Failures now store `finish_reason` and lengths for diagnosis. After the fix, runs complete 6/6 with no errors.
+- Observed throughput: about 45 s per article (reasoning), so 6 articles per 15-minute run, or about 24/hour. The initial 70-article backlog clears in about 3 hours. Neuron use per article is higher than first estimated because of reasoning tokens. If the daily free allocation runs out, the batch stops cleanly and resumes after 00:00 UTC.
+- Live quality check through the Claude connector (6 December, 10:20 UTC): fluent Modern Standard Arabic summaries, specific "why it matters", product opportunities only where the article supports one, and trending topics populated (e.g. ai-security, cryptography).
 - `GET /api/enrichment` gives a read-only progress summary: totals, enriched, pending, gave up, tagged, last run, and grouped recent errors (stored in the new `enrich_error` column).
+
+## 9c. Claude connector and plugin (6 December 2026)
+
+- The MCP endpoint is added to the owner's Claude account as a custom connector (`https://productpulse.crassdart.workers.dev/mcp`), and all seven tools were verified from Claude. Claude labels it "not reviewed by Anthropic", which is normal for any custom connector.
+- `plugin/` is a Claude plugin for the plugin directory: `.claude-plugin/plugin.json` (remote HTTP MCP server, MIT license, icon, `privacyPolicyUrl`), a 1024×1024 icon, and a `productpulse-briefing` skill telling Claude which tool to use and how to present results. `claude plugin validate plugin` passes. In the directory submission, set **Plugin path** to `plugin`.
+- `LICENSE` (MIT) added at the repository root.
+- A bilingual privacy policy is served at https://productpulse.crassdart.workers.dev/privacy (no accounts, cookies or analytics; Cloudflare processes standard request data; only public article text is sent to Workers AI).
+
+## 9d. Ingestion schedule
+
+The `*/15` GitHub Actions schedule never fired after the workflow was added: only two manual runs existed by 10:00 UTC. A manual run at 09:55 UTC succeeded; it saved 0 rows because no feed had new items. The schedule was moved to off-peak minutes (`7,22,37,52 * * * *`), because GitHub delays or drops schedules on busy minutes. If scheduled runs still do not appear, the fallback is to trigger ingestion from the Worker's cron (this needs a GitHub token stored as a Worker secret).
 
 ## 10. Current status — completed vs pending
 
@@ -301,6 +315,10 @@ Fix:
 - [ ] Verify mobile layout, filters, search, and briefing behavior against live data.
 - [ ] Confirm the `/mcp` route stays within the Workers Free 10 ms CPU limit under real traffic (watch Cloudflare's Worker metrics for CPU-limit errors).
 - [ ] Register the MCP endpoint `https://productpulse.crassdart.workers.dev/mcp` in ChatGPT.
+- [x] Registered as a custom connector in Claude and verified with live tool calls.
+- [x] Claude plugin (`plugin/`) passes validation; license, icon and privacy policy added.
+- [ ] Submit the plugin to the Claude plugin directory (owner, in the developer portal).
+- [ ] Confirm the GitHub Actions ingestion schedule fires on its own (off-peak cron).
 - [ ] Add further MENA and product-management source adapters.
 - [x] AI enrichment enabled on Cloudflare Workers AI free allocation (Gemma 4), running from the Worker cron. Verify the first live enriched articles.
 
