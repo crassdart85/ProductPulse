@@ -299,7 +299,8 @@ export function renderPost(day: string, articles: BlogArticle[], intro: DayIntro
     `${SITE}/blog/${day}${q}`);
 }
 
-export function renderWeekly(endDay: string, articles: BlogArticle[], lang: Lang): string {
+/** The pasteable digest body for one language (title, intro, stories, footer). */
+function weeklyDigest(endDay: string, articles: BlogArticle[], lang: Lang): { title: string; intro: string; html: string } {
   const w = WORDS[lang];
   const title = lang === "ar"
     ? `ProductPulse الأسبوعي: ${formatDay(endDay, lang, false)}`
@@ -307,9 +308,27 @@ export function renderWeekly(endDay: string, articles: BlogArticle[], lang: Lang
   const intro = lang === "ar"
     ? "أهم ما حدث هذا الأسبوع في الذكاء الاصطناعي والتقنية وإدارة المنتجات، ولماذا يهم مديري المنتجات في منطقتنا."
     : "The week's most important stories in AI, technology and product management, and why they matter for product managers in our region.";
-  const digest = `<h1>${esc(title)}</h1><p><em>${esc(intro)}</em></p>
+  const html = `<h1>${esc(title)}</h1><p><em>${esc(intro)}</em></p>
 ${articles.map((a) => articleHtml(a, lang, true)).join("<hr>")}
 <p><em>${esc(w.aiNote)}</em> — <a href="${SITE}/blog${lang === "ar" ? "?lang=ar" : ""}">${esc(w.blog)}</a></p>`;
+  return { title, intro, html };
+}
+
+/**
+ * Weekly digest page with a "Copy for Substack" button.
+ * `both` renders the English digest followed by the Arabic one, for a single bilingual post.
+ */
+export function renderWeekly(endDay: string, articles: BlogArticle[], lang: Lang | "both"): string {
+  const pageLang: Lang = lang === "ar" ? "ar" : "en";
+  const w = WORDS[pageLang];
+  const en = weeklyDigest(endDay, articles, "en");
+  const ar = weeklyDigest(endDay, articles, "ar");
+  const one = lang === "ar" ? ar : en;
+  const digest = lang === "both"
+    ? `${en.html}<hr><div dir="rtl" lang="ar">${ar.html}</div>`
+    : one.html;
+  const title = lang === "both" ? `${en.title} | ${ar.title}` : one.title;
+  const intro = one.intro;
   const script = `<script>
 document.getElementById("copy").addEventListener("click", async () => {
   const el = document.getElementById("digest");
@@ -322,11 +341,12 @@ document.getElementById("copy").addEventListener("click", async () => {
   document.getElementById("copy").textContent = ${JSON.stringify(w.copied)} + " ✓";
 });
 </script>`;
-  return page(lang, title, intro,
-    `<h1>${esc(w.weekly)}</h1><p class="sub">${esc(w.weekOf)} ${esc(formatDay(endDay, lang, false))} · ${articles.length} ${esc(w.stories)}</p>
+  return page(pageLang, title, intro,
+    `<h1>${esc(w.weekly)}</h1><p class="sub">${esc(w.weekOf)} ${esc(formatDay(endDay, pageLang, false))} · ${articles.length} ${esc(w.stories)}</p>
 <p>${esc(w.substackHint)}</p><button class="btn" id="copy">${esc(w.copy)}</button>
+<p class="sub">${lang === "both" ? "" : `<a href="/blog/weekly?lang=both">${pageLang === "ar" ? "نسخة ثنائية اللغة" : "Bilingual version (EN + AR)"}</a>`}</p>
 <div id="digest" dir="${lang === "ar" ? "rtl" : "ltr"}">${digest}</div>`,
-    `${SITE}/blog/weekly${lang === "ar" ? "?lang=ar" : ""}`, script);
+    `${SITE}/blog/weekly${lang === "ar" ? "?lang=ar" : lang === "both" ? "?lang=both" : ""}`, script);
 }
 
 export function renderFeed(posts: { day: string; articles: BlogArticle[]; intro: DayIntro | null }[], lang: Lang): string {

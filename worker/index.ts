@@ -162,7 +162,8 @@ async function blog(request: Request, env: Env): Promise<Response | null> {
   }
   if (path === "/blog/weekly") {
     const end = riyadhToday();
-    return html(renderWeekly(end, await withDatabase(env, (c) => articlesForWeek(c, TABLE, end)), lang));
+    const weeklyLang = url.searchParams.get("lang") === "both" ? "both" : lang;
+    return html(renderWeekly(end, await withDatabase(env, (c) => articlesForWeek(c, TABLE, end)), weeklyLang));
   }
   if (path === "/blog/feed.xml") {
     const xml = await withDatabase(env, async (c) => {
