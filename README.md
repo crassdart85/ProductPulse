@@ -11,6 +11,7 @@ This repository contains the first backend milestone:
 - RSS ingestion with optional OpenAI bilingual enrichment.
 - Supabase persistence and a SQL schema.
 - A source registry that distinguishes active RSS feeds from publishers requiring a separate API/feed adapter.
+- A bilingual, responsive MCP Apps dashboard with live tool-backed refresh, category/region filters, search, daily briefing, and trending topics.
 - GitHub Actions ingestion schedule (every 15 minutes) and manual workflow dispatch.
 
 **Not yet complete:** the bilingual dashboard/widget, authenticated user bookmarks/preferences, production deployment, live Supabase configuration, and ChatGPT app registration. This is a backend scaffold, not a live news service until credentials are configured and ingestion has run successfully.
@@ -102,6 +103,12 @@ Optional repository variable:
 
 GitHub Actions schedules can be delayed during periods of high load. Do not interpret the cron interval as a guaranteed execution time.
 
+## Dashboard UI
+
+The dashboard is implemented in `web/src/app.js` and `web/index.html`. It uses the official MCP Apps View SDK (`@modelcontextprotocol/ext-apps`) and is bundled into `web/dist/app.js` during the build. The MCP server registers the UI resource at `ui://productpulse/dashboard-v1.html` and exposes `open_productpulse_dashboard` as the entry point.
+
+The UI calls the existing MCP tools for refresh, search, and daily briefings; it does not connect directly to Supabase. It reads the host locale and theme, supports an English/Arabic toggle, and escapes publisher content before rendering it.
+
 ## ChatGPT connection and deployment
 
 1. Deploy this Node service to a public HTTPS host (for example, a container platform).
@@ -110,7 +117,7 @@ GitHub Actions schedules can be delayed during periods of high load. Do not inte
 4. Confirm `https://YOUR_HOST/mcp` is publicly reachable and passes MCP Inspector.
 5. Add the HTTPS MCP endpoint as a custom app in ChatGPT.
 
-The app currently exposes tools without a custom visual widget. The next UI milestone is a bilingual intelligence dashboard built with the MCP Apps UI bridge, followed by a full integration test in ChatGPT.
+The app now includes an MCP Apps dashboard resource. After deployment, connect the MCP endpoint in ChatGPT and ask it to open the ProductPulse dashboard. The widget itself can refresh, search, and request a daily briefing through the MCP server.
 
 ## Initial source coverage
 
