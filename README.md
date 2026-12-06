@@ -6,30 +6,30 @@
 
 This repository contains the first backend milestone:
 
-- Remote MCP endpoint at `/mcp`, built with the MCP TypeScript SDK v2 Streamable HTTP handler.
-- ChatGPT-facing tools: `get_latest_news`, `search_intelligence`, `get_daily_briefing`, `get_trending_topics`, and `list_sources`.
+- Remote MCP endpoint at /mcp, built with the MCP TypeScript SDK v2 Streamable HTTP handler.
+- ChatGPT-facing tools: get_latest_news, search_intelligence, get_daily_briefing, get_trending_topics, and list_sources.
 - RSS ingestion with optional OpenAI bilingual enrichment.
-- Supabase persistence and a SQL schema.
+- Neon PostgreSQL persistence.
 - A source registry that distinguishes active RSS feeds from publishers requiring a separate API/feed adapter.
 - A bilingual, responsive MCP Apps dashboard with live tool-backed refresh, category/region filters, search, daily briefing, and trending topics.
 - GitHub Actions ingestion schedule (every 15 minutes) and manual workflow dispatch.
 
-**Not yet complete:** the bilingual dashboard/widget, authenticated user bookmarks/preferences, production deployment, live Supabase configuration, and ChatGPT app registration. This is a backend scaffold, not a live news service until credentials are configured and ingestion has run successfully.
+**Not yet complete:** authenticated user bookmarks/preferences, production deployment, live database/AI credentials, and ChatGPT app registration. This is not a live news service until credentials are configured and ingestion has run successfully.
 
 ## Architecture
 
-```text
+~~~text
 Publisher RSS feeds
        |
        v
-GitHub Actions (15-minute schedule) ---> RSS parser ---> OpenAI enrichment
+GitHub Actions (15-minute schedule) ---> RSS parser ---> optional OpenAI enrichment
                                                         |
                                                         v
-                                                   Supabase
+                                                  Neon PostgreSQL
                                                         |
                                                         v
 ChatGPT <---- HTTPS /mcp <---- ProductPulse MCP tools
-```
+~~~
 
 Ingestion is independent from ChatGPT. ChatGPT reads the shared indexed intelligence through MCP tools. Polling is near-real-time, not instantaneous; actual freshness depends on publisher feed updates and scheduler execution.
 
@@ -37,98 +37,104 @@ Ingestion is independent from ChatGPT. ChatGPT reads the shared indexed intellig
 
 - Node.js 22.6+
 - npm
-- Supabase project (optional for local health/MCP smoke tests; required for durable shared articles)
-- OpenAI API key (optional; enables bilingual analysis)
+- Neon PostgreSQL database (required for durable shared articles)
+- OpenAI API key (optional; enables bilingual analysis and is billed separately from ChatGPT)
 
 ## Run locally
 
-```bash
+~~~bash
 npm install
 cp .env.example .env
 npm run dev
-```
+~~~
 
-Health check: `http://localhost:3000/`
+Health check: http://localhost:3000/
 
-MCP endpoint: `http://localhost:3000/mcp`
+MCP endpoint: http://localhost:3000/mcp
 
 Build and type-check:
 
-```bash
+~~~bash
 npm run typecheck
 npm run build
-```
+~~~
 
 Run ingestion manually:
 
-```bash
+~~~bash
 npm run ingest
-```
+~~~
 
-Without Supabase credentials, ingestion can parse feeds but cannot persist them. Without an OpenAI API key, it stores basic feed descriptions and clearly marks AI analysis as unavailable.
+Without DATABASE_URL, ingestion can parse feeds but cannot persist them. Without an OPENAI_API_KEY, it stores basic feed descriptions and clearly marks AI analysis as unavailable.
 
 ## Environment configuration
 
-See [`.env.example`](.env.example).
+See [.env.example](.env.example).
 
-- `OPENAI_API_KEY`: optional; enables AI enrichment.
-- `OPENAI_MODEL`: optional; defaults to `gpt-4.1-mini`.
-- `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`: required for durable ingestion and queries.
-- `SUPABASE_TABLE`: optional; defaults to `articles`.
+- DATABASE_URL: Neon PostgreSQL connection string.
+- DATABASE_TABLE: optional; defaults to articles.
+- DATABASE_POOL_MAX: optional; defaults to 3. Keep this low for serverless/free-tier usage.
+- OPENAI_API_KEY: optional; enables AI enrichment. OpenAI API usage is a separate bill.
+- OPENAI_MODEL: optional; defaults to gpt-4.1-mini.
 
-Never commit real credentials. Keep the Supabase service-role key server-side only.
+Never commit real credentials. Keep the database connection string server-side only; never expose it in the browser/widget bundle.
 
-## Supabase setup
+## Neon setup
 
-1. Create a Supabase project.
-2. Open the SQL editor.
-3. Run [`supabase/schema.sql`](supabase/schema.sql).
-4. Add the project URL and service-role key to local environment variables or GitHub Actions secrets.
+1. Create a Neon project on the Free plan.
+2. In the Neon dashboard, open the project and select Connect.
+3. Choose the database and role, then copy the connection string. Prefer the pooled connection string for the hosted application.
+4. Open the Neon SQL Editor and run [database/schema.sql](database/schema.sql).
+5. In the GitHub repository, open Settings → Secrets and variables → Actions → New repository secret.
+6. Create a secret named DATABASE_URL and paste the Neon connection string as its value.
+7. Optionally add OPENAI_API_KEY as a separate secret if you want AI-generated bilingual summaries. This is not required for basic RSS ingestion.
 
-The service-role key bypasses Row Level Security. It must never be exposed in a browser/widget bundle. Public article data is shared; user-specific bookmarks and preferences are intentionally deferred until a reliable authenticated user identity is available.
+Do not paste the connection string into source code, issues, commits, or chat. If it is ever exposed, rotate the Neon role password and update the secret.
+
+## Scheduled ingestion
+
+The workflow at [.github/workflows/ingest.yml](.github/workflows/ingest.yml) runs every 15 minutes and can also be triggered manually from the Actions tab.
+
+Required GitHub Actions secret:
+
+- DATABASE_URL
+
+Optional secret:
+
+- OPENAI_API_KEY
+
+Optional repository variable:
+
+- OPENAI_MODEL
+
+GitHub Actions schedules can be delayed during periods of high load. The cron interval is not a guaranteed execution time. The GitHub Actions schedule and Neon Free plan may be sufficient for an early prototype, but this does not make the entire deployed service cost-free: hosting and OpenAI API enrichment may incur separate charges.
 
 ## Container deployment
 
 A generic Dockerfile is included:
 
-```bash
+~~~bash
 docker build -t productpulse .
 docker run --rm -p 3000:3000 --env-file .env productpulse
-```
+~~~
 
-Configure the service's health check at `/` and expose the MCP endpoint at `/mcp`. Supply secrets through the hosting platform's environment-variable manager; do not bake them into the image.
-
-## Scheduled ingestion
-
-The workflow at [`.github/workflows/ingest.yml`](.github/workflows/ingest.yml) runs every 15 minutes and can also be triggered manually from the Actions tab.
-
-Configure these repository secrets:
-
-- `OPENAI_API_KEY`
-- `SUPABASE_URL`
-- `SUPABASE_SERVICE_ROLE_KEY`
-
-Optional repository variable:
-
-- `OPENAI_MODEL`
-
-GitHub Actions schedules can be delayed during periods of high load. Do not interpret the cron interval as a guaranteed execution time.
+Configure the service's health check at / and expose the MCP endpoint at /mcp. Supply secrets through the hosting platform's environment-variable manager; do not bake them into the image.
 
 ## Dashboard UI
 
-The dashboard is implemented in `web/src/app.js` and `web/index.html`. It uses the official MCP Apps View SDK (`@modelcontextprotocol/ext-apps`) and is bundled into `web/dist/app.js` during the build. The MCP server registers the UI resource at `ui://productpulse/dashboard-v1.html` and exposes `open_productpulse_dashboard` as the entry point.
+The dashboard is implemented in web/src/app.js and web/index.html. It uses the official MCP Apps View SDK (@modelcontextprotocol/ext-apps) and is bundled into web/dist/app.js during the build. The MCP server registers the UI resource at ui://productpulse/dashboard-v1.html and exposes open_productpulse_dashboard as the entry point.
 
-The UI calls data-only MCP tools for refresh, search, and daily briefings; it does not connect directly to Supabase. The dashboard render tool is kept separate from refresh calls to avoid unnecessary widget remounts. It reads the host locale and theme, supports an English/Arabic toggle, and escapes publisher content before rendering it.
+The UI calls data-only MCP tools for refresh, search, and daily briefings; it does not connect directly to the database. The dashboard render tool is kept separate from refresh calls to avoid unnecessary widget remounts. It reads the host locale and theme, supports an English/Arabic toggle, and escapes publisher content before rendering it.
 
 ## ChatGPT connection and deployment
 
-1. Deploy this Node service to a public HTTPS host (for example, a container platform).
-2. Configure the host's health check to use `/`.
-3. Set the service's environment variables securely.
-4. Confirm `https://YOUR_HOST/mcp` is publicly reachable and passes MCP Inspector.
+1. Deploy this Node service to a public HTTPS host.
+2. Configure the host's health check to use /.
+3. Set DATABASE_URL and any optional API key securely in the hosting platform.
+4. Confirm https://YOUR_HOST/mcp is publicly reachable and passes MCP Inspector.
 5. Add the HTTPS MCP endpoint as a custom app in ChatGPT.
 
-The app now includes an MCP Apps dashboard resource. After deployment, connect the MCP endpoint in ChatGPT and ask it to open the ProductPulse dashboard. The widget itself can refresh, search, and request a daily briefing through the MCP server.
+The app includes an MCP Apps dashboard resource. After deployment, connect the MCP endpoint in ChatGPT and ask it to open the ProductPulse dashboard.
 
 ## Initial source coverage
 
