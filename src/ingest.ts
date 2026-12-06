@@ -4,6 +4,7 @@ import OpenAI from "openai";
 import { SOURCES } from "./sources.js";
 import { saveArticles } from "./store.js";
 import type { Article } from "./types.js";
+import * as z from "zod/v4";
 
 const parser = new Parser({
   timeout: 15000,
