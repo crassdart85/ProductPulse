@@ -134,3 +134,30 @@ export async function insertArticles(db: Queryable, table: string, articles: Art
   }
   return saved;
 }
+
+/**
+ * Records one scheduled job run (ingest / enrich) for monitoring, keeping 7 days of history.
+ * Creates its table on first use. Failures here are logged, never thrown, so monitoring cannot break a job.
+ */
+export async function recordRun(db: Queryable, job: string, ok: boolean, summary: unknown): Promise<void> {
+  try {
+    await db.query(`CREATE TABLE IF NOT EXISTS pipeline_runs (
+      id bigserial PRIMARY KEY, job text NOT NULL, ok boolean NOT NULL,
+      summary jsonb NOT NULL DEFAULT '{}', ran_at timestamptz NOT NULL DEFAULT now())`);
+    await db.query(`INSERT INTO pipeline_runs (job, ok, summary) VALUES ($1, $2, $3)`, [job, ok, JSON.stringify(summary ?? {})]);
+    await db.query(`DELETE FROM pipeline_runs WHERE ran_at < now() - interval '7 days'`);
+  } catch (error) {
+    console.error("[ProductPulse] could not record run:", error instanceof Error ? error.message : error);
+  }
+}
+
+/** Latest run of each job, for the public status endpoint. Returns [] before the first run. */
+export async function latestRuns(db: Queryable): Promise<unknown[]> {
+  try {
+    const { rows } = await db.query(`SELECT DISTINCT ON (job) job, ok, ran_at, summary
+      FROM pipeline_runs ORDER BY job, ran_at DESC`);
+    return rows;
+  } catch {
+    return [];
+  }
+}

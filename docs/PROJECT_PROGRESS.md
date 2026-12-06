@@ -286,7 +286,7 @@ The `*/15` GitHub Actions schedule never fired after the workflow was added: onl
 - `insertArticles` in `src/articles.ts` is now shared by the Worker and the Node ingestion script.
 - Tested end to end against local PostgreSQL with the live feeds (`scripts/test-ingest.ts`): 70 collected and saved on the first run, 0 duplicates saved on the second.
 - `.github/workflows/ingest.yml` is now manual-only, kept for backfills and the optional OpenAI path.
-- `/api/enrichment` also reports `last_article_added_at`, so you can see whether ingestion is running.
+- `/api/enrichment` also reports `last_article_added_at` and `lastRuns`, the latest run of each scheduled job (ingest/enrich) with its result. Runs are recorded in a small `pipeline_runs` table (created automatically, 7 days of history), so the schedule can be verified even when no new articles arrive.
 
 ## 10. Current status — completed vs pending
 

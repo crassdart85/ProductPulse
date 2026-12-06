@@ -1,6 +1,6 @@
 import { Client } from "pg";
 import { createMcpHandler } from "@modelcontextprotocol/server";
-import { buildBriefing, clampInt, selectArticles, trendingTopics, type ArticleQuery } from "../src/articles.js";
+import { buildBriefing, clampInt, latestRuns, recordRun, selectArticles, trendingTopics, type ArticleQuery } from "../src/articles.js";
 import { createProductPulseServer, SERVER_VERSION } from "../src/mcp.js";
 import { enrichmentStatus, enrichPending, type AiRunner } from "../src/enrich.js";
 import { ingestSources } from "../src/feeds.js";
@@ -104,15 +104,33 @@ async function runEnrichment(env: Env): Promise<void> {
   }
   const ai = env.AI;
   const batchSize = Math.max(1, Math.min(10, Number(env.ENRICH_BATCH_SIZE) || 6));
-  const result = await withDatabase(env, (client) => enrichPending(client, ai, TABLE, batchSize));
-  console.log("[ProductPulse enrich]", JSON.stringify(result));
+  await withDatabase(env, async (client) => {
+    try {
+      const result = await enrichPending(client, ai, TABLE, batchSize);
+      console.log("[ProductPulse enrich]", JSON.stringify(result));
+      await recordRun(client, "enrich", result.failed === 0 || result.enriched > 0, {
+        attempted: result.attempted, enriched: result.enriched, failed: result.failed, stoppedEarly: result.stoppedEarly
+      });
+    } catch (error) {
+      await recordRun(client, "enrich", false, { error: String(error instanceof Error ? error.message : error).slice(0, 300) });
+      throw error;
+    }
+  });
 }
 
 /** Cron: collect new articles from the enabled RSS/Atom sources into Neon. */
 async function runIngestion(env: Env): Promise<void> {
   const limitPerSource = Math.max(1, Math.min(50, Number(env.INGEST_LIMIT_PER_SOURCE) || 20));
-  const result = await withDatabase(env, (client) => ingestSources(client, TABLE, SOURCES, { limitPerSource }));
-  console.log("[ProductPulse ingest]", JSON.stringify(result));
+  await withDatabase(env, async (client) => {
+    try {
+      const result = await ingestSources(client, TABLE, SOURCES, { limitPerSource });
+      console.log("[ProductPulse ingest]", JSON.stringify(result));
+      await recordRun(client, "ingest", result.sources.every((s) => !s.error), result);
+    } catch (error) {
+      await recordRun(client, "ingest", false, { error: String(error instanceof Error ? error.message : error).slice(0, 300) });
+      throw error;
+    }
+  });
 }
 
 export default {
@@ -146,7 +164,10 @@ export default {
       if (url.pathname === "/api/dashboard") return await dashboard(request, env);
       if (url.pathname === "/api/briefing") return await briefing(request, env);
       if (url.pathname === "/api/enrichment") {
-        return json(await withDatabase(env, (client) => enrichmentStatus(client, TABLE)));
+        return json(await withDatabase(env, async (client) => ({
+          ...(await enrichmentStatus(client, TABLE)),
+          lastRuns: await latestRuns(client)
+        })));
       }
       if (url.pathname === "/dashboard" || url.pathname === "/") {
         return env.ASSETS.fetch(new Request(new URL("/index.html", request.url), request));
