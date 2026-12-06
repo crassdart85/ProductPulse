@@ -50,7 +50,7 @@ function render() {
   root.querySelector("#briefing").onclick = loadBriefing;
   root.querySelector("#search-form").onsubmit = event => { event.preventDefault(); query = root.querySelector("#query").value.trim(); runSearch(); };
   root.querySelectorAll("[data-category]").forEach(el => el.onclick = () => { category = el.dataset.category; render(); });
-  root.querySelectorAll("[data-region]").forEach(el => el.onclick = () => { region = el.dataset.region; render(); });
+  root.querySelectorAll("[data-region]").forEach(el => el.onclick = () => { region = el.dataset.region; category = "all"; refresh(); });
   root.querySelectorAll("[data-url]").forEach(el => el.onclick = () => app.openLink({ url: el.dataset.url }));
   const close = root.querySelector("#close-briefing");
   if (close) close.onclick = () => { briefing = ""; render(); };
