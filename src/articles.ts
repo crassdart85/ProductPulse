@@ -38,13 +38,13 @@ export interface TrendingTopic {
 export const STORY_KEY = `COALESCE("story_id", "id")`;
 
 /**
- * Which article leads a story: analysed first, then importance and relevance, original reporting
- * before roundups/quote posts, then the longer description.
+ * Which article leads a story: analysed first, original reporting before newsletter roundups and
+ * quote posts (a roundup covers several stories), then importance, relevance and the longer description.
  */
 export const LEAD_ORDER = `("enriched_at" IS NULL),
+  CASE WHEN "title" ILIKE 'The Download%' OR "title" ILIKE 'Quoting %' THEN 1 ELSE 0 END,
   CASE "importance" WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END,
   "relevance_score" DESC,
-  CASE WHEN "title" ILIKE 'The Download%' OR "title" ILIKE 'Quoting %' THEN 1 ELSE 0 END,
   length("description") DESC, "published_at" ASC`;
 
 export interface AlsoCovered {
