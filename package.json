@@ -1,6 +1,6 @@
 {
   "name": "productpulse",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Bilingual AI and product-management intelligence MCP server",
   "type": "module",
