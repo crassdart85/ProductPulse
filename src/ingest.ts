@@ -17,6 +17,19 @@ const openai = process.env.OPENAI_API_KEY
 const limit = Math.max(1, Math.min(100, Number(process.env.INGEST_LIMIT_PER_SOURCE || 20)));
 const model = process.env.OPENAI_MODEL || "gpt-4.1-mini";
 
+const EnrichmentSchema = z.object({
+  summary_en: z.string().max(1200).optional().default(""),
+  summary_ar: z.string().max(1200).optional().default(""),
+  why_it_matters_en: z.string().max(1200).optional().default(""),
+  why_it_matters_ar: z.string().max(1200).optional().default(""),
+  product_opportunity_en: z.string().max(1200).optional().default(""),
+  product_opportunity_ar: z.string().max(1200).optional().default(""),
+  category: z.enum(["ai", "technology", "product", "startup"]).optional(),
+  relevance_score: z.number().min(0).max(100).optional().default(0),
+  importance: z.enum(["low", "medium", "high"]).optional().default("medium"),
+  tags: z.array(z.string().max(40)).max(12).optional().default([])
+});
+
 async function enrich(
   title: string,
   description: string,
@@ -56,7 +69,7 @@ async function enrich(
       ]
     });
     const raw = response.choices[0]?.message.content || "{}";
-    return JSON.parse(raw) as Partial<Article>;
+    return EnrichmentSchema.parse(JSON.parse(raw)) as Partial<Article>;
   } catch (error) {
     console.error(`AI enrichment failed for "${title}":`, error instanceof Error ? error.message : error);
     return {
