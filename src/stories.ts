@@ -1,6 +1,6 @@
 import * as z from "zod/v4";
 import { assertTableName, STORY_KEY, type Queryable } from "./articles.js";
-import { ENRICH_MODEL, ensureEnrichmentColumns, extractJson, isCapacityError, responseText, type AiRunner } from "./enrich.js";
+import { describeResult, ENRICH_MODEL, ensureEnrichmentColumns, extractJson, isCapacityError, responseText, type AiRunner } from "./enrich.js";
 
 /**
  * Story de-duplication. Articles about the same specific news event (from one source or several)
@@ -23,7 +23,8 @@ You get NEW articles (refs n1, n2, ...) and EARLIER articles (refs e1, e2, ...).
 For each NEW article decide whether it reports the SAME specific news event as an EARLIER article or as an earlier NEW article in the list:
 - Same event: the same announcement, release, statement, deal, incident, hearing or report, even if worded differently or quoted/summarised by another outlet or a newsletter roundup.
 - NOT the same: different events about the same company or topic (e.g. two different Nvidia stories, two different model releases).
-Return ONE JSON object, no markdown: {"same": {"n1": "e4", "n2": null, "n3": "n1"}} with an entry for every NEW ref. Use null when there is no match. When unsure, use null.`;
+Return ONE JSON object, no markdown: {"same": {"n1": "e4", "n2": null, "n3": "n1"}} with an entry for every NEW ref. Use null when there is no match. When unsure, use null.
+Decide quickly from the titles; keep any reasoning short.`;
 
 const GroupSchema = z.object({ same: z.record(z.string(), z.string().nullable()) });
 
@@ -36,7 +37,7 @@ export interface StoryRunResult {
  * Assigns `story_id` to analysed articles that have none yet. One AI call per batch.
  * Earlier articles from the 3 days before the batch are used as matching candidates.
  */
-export async function assignStories(db: Queryable, ai: AiRunner, table: string, batchSize = 30): Promise<StoryRunResult> {
+export async function assignStories(db: Queryable, ai: AiRunner, table: string, batchSize = 10): Promise<StoryRunResult> {
   const t = assertTableName(table);
   await ensureEnrichmentColumns(db, t);
   const fresh = (await db.query(
@@ -53,11 +54,11 @@ export async function assignStories(db: Queryable, ai: AiRunner, table: string, 
      WHERE story_id IS NOT NULL AND id <> ALL($1::uuid[])
        AND published_at >= (SELECT min(published_at) FROM "${t}" WHERE id = ANY($1::uuid[])) - interval '3 days'
        AND published_at <= (SELECT max(published_at) FROM "${t}" WHERE id = ANY($1::uuid[])) + interval '1 day'
-     ORDER BY published_at DESC LIMIT 80`,
+     ORDER BY published_at DESC LIMIT 40`,
     [ids]
   )).rows as Candidate[];
 
-  const brief = (c: Candidate) => `${c.title} — ${c.source_name}${c.summary_en ? `: ${c.summary_en.slice(0, 220)}` : ""}`;
+  const brief = (c: Candidate) => `${c.title} — ${c.source_name}${c.summary_en ? `: ${c.summary_en.slice(0, 160)}` : ""}`;
   const payload = {
     earlier: Object.fromEntries(earlier.map((c, i) => [`e${i + 1}`, brief(c)])),
     new: Object.fromEntries(fresh.map((c, i) => [`n${i + 1}`, brief(c)]))
@@ -67,7 +68,8 @@ export async function assignStories(db: Queryable, ai: AiRunner, table: string, 
   const input = {
     messages: [{ role: "system", content: GROUP_PROMPT }, { role: "user", content: JSON.stringify(payload) }],
     temperature: 0,
-    max_completion_tokens: 3000
+    // Generous: the model reasons before answering, and reasoning counts against this limit.
+    max_completion_tokens: 6000
   };
   try {
     result = await ai.run(ENRICH_MODEL, { ...input, response_format: { type: "json_object" } });
@@ -75,7 +77,13 @@ export async function assignStories(db: Queryable, ai: AiRunner, table: string, 
     if (isCapacityError(error instanceof Error ? error.message : String(error))) throw error;
     result = await ai.run(ENRICH_MODEL, input);
   }
-  const { same } = GroupSchema.parse(extractJson(responseText(result)));
+  let parsed: unknown;
+  try {
+    parsed = extractJson(responseText(result));
+  } catch (error) {
+    throw new Error(`${error instanceof Error ? error.message : error} (${describeResult(result)}, ${fresh.length} new / ${earlier.length} earlier)`);
+  }
+  const { same } = GroupSchema.parse(parsed);
 
   // Resolve in list order so "n3 -> n1" chains end at a real story key.
   const keyOf = new Map<string, string>();

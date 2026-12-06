@@ -120,7 +120,14 @@ async function runEnrichment(env: Env): Promise<void> {
       if (!result.stoppedEarly) {
         // Group same-story articles before the day's intro is written, so the intro sees one item per story.
         try {
-          stories = await assignStories(client, ai, TABLE);
+          // Up to 3 small batches per run (small batches keep the model's answer reliable).
+          stories = { considered: 0, grouped: 0 };
+          for (let i = 0; i < 3; i++) {
+            const batch = await assignStories(client, ai, TABLE);
+            stories.considered += batch.considered;
+            stories.grouped += batch.grouped;
+            if (batch.considered < 10) break;
+          }
         } catch (error) {
           storyError = String(error instanceof Error ? error.message : error).slice(0, 200);
         }
