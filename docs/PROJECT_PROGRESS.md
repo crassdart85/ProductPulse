@@ -2,7 +2,7 @@
 
 **Repository:** [crassdart85/ProductPulse](https://github.com/crassdart85/ProductPulse)  
 **Document date:** 6 December 2026  
-**Project status:** Core RSS ingestion is operational; Neon database is populated; the Cloudflare Worker now serves the dashboard, read-only API **and a Workers-native MCP endpoint** (verified locally end-to-end); an automated deploy + smoke-test workflow is in place. Remaining work is owner-side Cloudflare setup (Hyperdrive, API token), the first live deployment, and ChatGPT registration.
+**Project status:** Core RSS ingestion is operational; Neon database is populated; the Cloudflare Worker now serves the dashboard, read-only API **and a Workers-native MCP endpoint** (verified locally end-to-end); an automated deploy + smoke-test workflow is in place. **The Worker is live at https://productpulse.crassdart.workers.dev** (deployed 6 December 2026 via Cloudflare Workers Builds, live smoke test passed against Neon). Remaining work: ChatGPT registration, UI checks on live data, and more sources.
 
 ---
 
@@ -276,14 +276,14 @@ The Node/Express server was re-tested the same way after the refactor. This is a
 ### Pending
 
 - [x] Cloudflare Hyperdrive configuration for Neon created (ID `f859bb1faffa49708c15011325dd4864`, direct Neon connection string, caching on) and set in `wrangler.jsonc`.
-- [ ] Connect the repository to the `productpulse` Worker with Cloudflare Workers Builds (chosen instead of an API token + GitHub Actions secrets).
+- [x] Repository connected to the `productpulse` Worker with Cloudflare Workers Builds (chosen instead of an API token + GitHub Actions secrets). `wrangler.jsonc` `build.command` generates the dashboard assets before every deploy.
 - [ ] **Owner:** Confirm the Cloudflare account is using the Free plan and that no paid services/add-ons are enabled.
-- [ ] First live deployment via Workers Builds.
-- [ ] Smoke test passes against the deployed Worker (`/health`, `/api/dashboard` from Neon, `/mcp`).
+- [x] First live deployment via Workers Builds — https://productpulse.crassdart.workers.dev (commit `a9929da`). The first build attempt failed because the dashboard assets were not generated; fixed by the wrangler build hook.
+- [x] Live smoke test passed (8/8): `/health`, `/api/dashboard` returned real Neon articles, Arabic briefing, dashboard HTML, MCP initialize, 7 tools, `get_latest_news`, dashboard resource.
 - [ ] Test the public dashboard in English and Arabic.
 - [ ] Verify mobile layout, filters, search, and briefing behavior against live data.
 - [ ] Confirm the `/mcp` route stays within the Workers Free 10 ms CPU limit under real traffic (watch Cloudflare's Worker metrics for CPU-limit errors).
-- [ ] Register/configure the public HTTPS MCP endpoint (`https://<worker-url>/mcp`) in ChatGPT.
+- [ ] Register the MCP endpoint `https://productpulse.crassdart.workers.dev/mcp` in ChatGPT.
 - [ ] Add further MENA and product-management source adapters.
 - [ ] Decide whether/when to enable AI enrichment.
 
@@ -306,14 +306,13 @@ OpenAI API usage is billed separately from a ChatGPT subscription. AI enrichment
 
 ## 12. Recommended next steps
 
-1. ~~Create Hyperdrive~~ (done 6 December 2026).
-2. **Connect the repo:** Cloudflare → Workers & Pages → Create → Import a repository → `crassdart85/ProductPulse`, branch `main`. Build command `npm run build:worker-assets`, deploy command `npx wrangler deploy`. GitHub asks the owner to authorize the Cloudflare app.
-3. **Smoke-test:** `node scripts/smoke-test.mjs https://<worker-url>`.
-4. **Validate the product experience:** Open the dashboard; check Arabic/English switching, search, region filters, briefing, and mobile layout.
-5. **Connect ChatGPT:** Register `https://<worker-url>/mcp` as the app's MCP endpoint and test the tools and dashboard widget in ChatGPT.
-6. **Expand sources and intelligence:** Add more source adapters, then decide on controlled AI enrichment.
+1. ~~Create Hyperdrive~~, ~~connect the repo to Workers Builds~~, ~~deploy~~, ~~smoke-test~~ (all done 6 December 2026).
+2. **Validate the product experience:** Open https://productpulse.crassdart.workers.dev and check Arabic/English switching, search, region filters, briefing, and mobile layout.
+3. **Connect ChatGPT:** Register `https://productpulse.crassdart.workers.dev/mcp` as the app's MCP endpoint and test the tools and dashboard widget in ChatGPT.
+4. **Watch CPU limits:** Check the Worker's metrics for CPU-limit errors on `/mcp` (Workers Free: 10 ms CPU per request).
+5. **Expand sources and intelligence:** Add more source adapters, then decide on controlled AI enrichment.
 
-Deployment method: Cloudflare Workers Builds (Git integration) was chosen over the GitHub Actions workflow because it needs no long-lived API token. The Actions workflow is kept as a manual-only alternative.
+Deployment method: Cloudflare Workers Builds (Git integration) deploys every push to `main`; no API token is stored anywhere. The GitHub Actions deploy workflow is kept as a manual-only alternative.
 
 ---
 
@@ -328,4 +327,4 @@ Deployment method: Cloudflare Workers Builds (Git integration) was chosen over t
 - Additional sources listed as candidates are not necessarily active.
 - AI summaries, Arabic translations, relevance scoring, and product opportunity analysis should not be represented as AI-generated unless an enrichment process has actually run and populated those fields.
 
-**Current milestone:** ProductPulse has a working scheduled RSS-to-Neon ingestion pipeline and a locally verified Worker that serves the dashboard, API, and MCP endpoint, with an automated deploy + smoke-test pipeline. The next milestone is the owner-side Cloudflare setup, the first live deployment, and ChatGPT registration.
+**Current milestone:** ProductPulse is live: scheduled RSS-to-Neon ingestion, plus a Cloudflare Worker at https://productpulse.crassdart.workers.dev serving the dashboard, read-only API, and MCP endpoint, deployed automatically from `main`. The next milestone is ChatGPT registration and live UI validation.
