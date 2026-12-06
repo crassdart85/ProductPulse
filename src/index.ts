@@ -10,7 +10,7 @@ import { SOURCES } from "./sources.js";
 
 const app = express();
 const DASHBOARD_URI = "ui://productpulse/dashboard-v1.html";
-const dashboardScript = readFileSync(new URL("../web/dist/app.js", import.meta.url), "utf8").replace(/<\\/script/gi, "<\\\\/script");
+const dashboardScript = readFileSync(new URL("../web/dist/app.js", import.meta.url), "utf8");
 const dashboardHtml = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="app"></div><script type="module">${dashboardScript}</script></body></html>`;
 app.get("/", (_req, res) => res.json({
   name: "ProductPulse",
