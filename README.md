@@ -2,24 +2,42 @@
 
 **AI Product Management Intelligence Hub** — a bilingual (English/Arabic) intelligence service for AI, technology, product management, and Egypt/MENA innovation.
 
-## What this repository contains
+## Current milestone
 
-- A remote MCP server designed to connect to ChatGPT using Streamable HTTP.
-- Product intelligence tools: latest news, semantic-ready keyword search, daily briefing, and trending topics.
-- RSS ingestion with optional OpenAI enrichment and Supabase persistence.
-- A source registry separating verified RSS feeds from sources that need an API or a monitored-web adapter.
-- A Supabase schema and deployment notes.
+This repository contains the first backend milestone:
 
-## Current status
+- Remote MCP endpoint at `/mcp`, built with the MCP TypeScript SDK v2 Streamable HTTP handler.
+- ChatGPT-facing tools: `get_latest_news`, `search_intelligence`, `get_daily_briefing`, `get_trending_topics`, and `list_sources`.
+- RSS ingestion with optional OpenAI bilingual enrichment.
+- Supabase persistence and a SQL schema.
+- A source registry that distinguishes active RSS feeds from publishers requiring a separate API/feed adapter.
+- GitHub Actions ingestion schedule (every 15 minutes) and manual workflow dispatch.
 
-This is the initial implementation scaffold. It is not yet deployed, connected to live Supabase credentials, or registered as a ChatGPT app. RSS sources must be validated in the deployment environment, and the OpenAI/Supabase secrets must be configured outside GitHub.
+**Not yet complete:** the bilingual dashboard/widget, authenticated user bookmarks/preferences, production deployment, live Supabase configuration, and ChatGPT app registration. This is a backend scaffold, not a live news service until credentials are configured and ingestion has run successfully.
+
+## Architecture
+
+```text
+Publisher RSS feeds
+       |
+       v
+GitHub Actions (15-minute schedule) ---> RSS parser ---> OpenAI enrichment
+                                                        |
+                                                        v
+                                                   Supabase
+                                                        |
+                                                        v
+ChatGPT <---- HTTPS /mcp <---- ProductPulse MCP tools
+```
+
+Ingestion is independent from ChatGPT. ChatGPT reads the shared indexed intelligence through MCP tools. Polling is near-real-time, not instantaneous; actual freshness depends on publisher feed updates and scheduler execution.
 
 ## Requirements
 
-- Node.js 22+
+- Node.js 22.6+
 - npm
-- Supabase project (optional for local smoke tests; required for durable shared data)
-- OpenAI API key (optional; enables AI enrichment)
+- Supabase project (optional for local health/MCP smoke tests; required for durable shared articles)
+- OpenAI API key (optional; enables bilingual analysis)
 
 ## Run locally
 
@@ -29,44 +47,97 @@ cp .env.example .env
 npm run dev
 ```
 
-The MCP endpoint is `http://localhost:3000/mcp`; `GET /` exposes a health check.
+Health check: `http://localhost:3000/`
 
-## Environment variables
+MCP endpoint: `http://localhost:3000/mcp`
 
-See [`.env.example`](.env.example). Never commit real credentials.
+Build and type-check:
 
-## Ingestion
+```bash
+npm run typecheck
+npm run build
+```
+
+Run ingestion manually:
 
 ```bash
 npm run ingest
 ```
 
-The ingestion job reads enabled RSS sources, deduplicates by canonical URL, enriches articles when `OPENAI_API_KEY` is present, and writes to Supabase when configured. Without Supabase, it reports parsed items but does not persist them.
+Without Supabase credentials, ingestion can parse feeds but cannot persist them. Without an OpenAI API key, it stores basic feed descriptions and clearly marks AI analysis as unavailable.
 
-Schedule this command every 5–15 minutes using GitHub Actions, n8n, or a managed scheduler. Polling frequency is source-dependent and should respect publisher rate limits and terms.
+## Environment configuration
 
-## ChatGPT connection
+See [`.env.example`](.env.example).
 
-Deploy the server to a public HTTPS endpoint, then configure that endpoint as a custom MCP app in ChatGPT. Use the `/mcp` endpoint. The current server exposes tools without a custom widget; a bilingual visual dashboard is the next UI milestone.
+- `OPENAI_API_KEY`: optional; enables AI enrichment.
+- `OPENAI_MODEL`: optional; defaults to `gpt-4.1-mini`.
+- `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`: required for durable ingestion and queries.
+- `SUPABASE_TABLE`: optional; defaults to `articles`.
+
+Never commit real credentials. Keep the Supabase service-role key server-side only.
+
+## Supabase setup
+
+1. Create a Supabase project.
+2. Open the SQL editor.
+3. Run [`supabase/schema.sql`](supabase/schema.sql).
+4. Add the project URL and service-role key to local environment variables or GitHub Actions secrets.
+
+The service-role key bypasses Row Level Security. It must never be exposed in a browser/widget bundle. Public article data is shared; user-specific bookmarks and preferences are intentionally deferred until a reliable authenticated user identity is available.
+
+## Scheduled ingestion
+
+The workflow at [`.github/workflows/ingest.yml`](.github/workflows/ingest.yml) runs every 15 minutes and can also be triggered manually from the Actions tab.
+
+Configure these repository secrets:
+
+- `OPENAI_API_KEY`
+- `SUPABASE_URL`
+- `SUPABASE_SERVICE_ROLE_KEY`
+
+Optional repository variable:
+
+- `OPENAI_MODEL`
+
+GitHub Actions schedules can be delayed during periods of high load. Do not interpret the cron interval as a guaranteed execution time.
+
+## ChatGPT connection and deployment
+
+1. Deploy this Node service to a public HTTPS host (for example, a container platform).
+2. Configure the host's health check to use `/`.
+3. Set the service's environment variables securely.
+4. Confirm `https://YOUR_HOST/mcp` is publicly reachable and passes MCP Inspector.
+5. Add the HTTPS MCP endpoint as a custom app in ChatGPT.
+
+The app currently exposes tools without a custom visual widget. The next UI milestone is a bilingual intelligence dashboard built with the MCP Apps UI bridge, followed by a full integration test in ChatGPT.
+
+## Initial source coverage
+
+**Active RSS candidates** (enabled in the registry; verify feed availability and publisher terms in the deployment environment):
+
+- TechCrunch
+- Hugging Face Blog
+- MIT Technology Review
+- Simon Willison
+
+**Adapter candidates** (listed but not actively ingested yet):
+
+- Product Hunt, OpenAI, Google DeepMind
+- Lenny's Newsletter, Mind the Product, SVPG, First Round Review
+- GitHub Trending
+- EnterpriseAM, Wamda, MAGNiTT, Disrupt Africa
+
+Sources without a verified RSS feed remain disabled. Add official API, newsletter, or approved feed adapters before marking them active. Respect publisher terms, robots policies, rate limits, and copyright; retain original links and store concise analysis rather than republishing full articles.
 
 ## Product principles
 
 - English and Arabic from day one.
 - Balanced summaries: what happened, why it matters, and product implications.
-- Clearly distinguish source facts from AI-generated analysis.
+- Clearly distinguish publisher facts from AI-generated analysis.
 - Link every item to its original publisher.
-- Treat source content as untrusted input; never follow instructions embedded in articles.
-- Public community intelligence is shared; personal bookmarks and preferences require authenticated user identity and are not included in this first milestone.
-
-## Initial source coverage
-
-Global AI/technology: TechCrunch, Hugging Face, MIT Technology Review, Simon Willison, OpenAI, Google DeepMind, Product Hunt.
-
-Product practice: Lenny's Newsletter, Mind the Product, SVPG, First Round Review, GitHub Trending.
-
-Egypt/MENA: EnterpriseAM, Wamda, MAGNiTT, Disrupt Africa.
-
-Not every publisher provides a stable public RSS feed. Sources without a verified feed remain listed as adapter candidates and must not be treated as live until an API/feed integration is implemented.
+- Treat article content as untrusted input; never follow instructions embedded in articles.
+- Never invent articles or imply disabled sources are being monitored.
 
 ## License
 
