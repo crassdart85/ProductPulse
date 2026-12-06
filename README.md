@@ -107,7 +107,7 @@ GitHub Actions schedules can be delayed during periods of high load. Do not inte
 
 The dashboard is implemented in `web/src/app.js` and `web/index.html`. It uses the official MCP Apps View SDK (`@modelcontextprotocol/ext-apps`) and is bundled into `web/dist/app.js` during the build. The MCP server registers the UI resource at `ui://productpulse/dashboard-v1.html` and exposes `open_productpulse_dashboard` as the entry point.
 
-The UI calls the existing MCP tools for refresh, search, and daily briefings; it does not connect directly to Supabase. It reads the host locale and theme, supports an English/Arabic toggle, and escapes publisher content before rendering it.
+The UI calls data-only MCP tools for refresh, search, and daily briefings; it does not connect directly to Supabase. The dashboard render tool is kept separate from refresh calls to avoid unnecessary widget remounts. It reads the host locale and theme, supports an English/Arabic toggle, and escapes publisher content before rendering it.
 
 ## ChatGPT connection and deployment
 
