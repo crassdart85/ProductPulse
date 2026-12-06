@@ -133,7 +133,7 @@ export async function fetchSource(
   source: SourceDefinition,
   limit: number,
   userAgent: string,
-  maxBytes = 400_000
+  maxBytes = 150_000
 ): Promise<FeedItem[]> {
   if (!source.feedUrl) return [];
   const response = await fetch(source.feedUrl, {

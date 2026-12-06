@@ -118,12 +118,26 @@ async function runEnrichment(env: Env): Promise<void> {
   });
 }
 
-/** Cron: collect new articles from the enabled RSS/Atom sources into Neon. */
-async function runIngestion(env: Env): Promise<void> {
+/**
+ * Picks the source(s) for this run. One feed per run keeps each invocation well inside the
+ * Workers Free CPU limit; with 4 runs an hour, every source is checked about hourly.
+ */
+function sourcesForRun(scheduledTime: number) {
+  const active = SOURCES.filter((s) => s.enabled && s.feedUrl);
+  if (active.length === 0) return [];
+  const slot = Math.floor(scheduledTime / (15 * 60 * 1000));
+  return [active[slot % active.length]!];
+}
+
+/** Cron: collect new articles from one enabled RSS/Atom source into Neon. */
+async function runIngestion(env: Env, scheduledTime: number): Promise<void> {
   const limitPerSource = Math.max(1, Math.min(50, Number(env.INGEST_LIMIT_PER_SOURCE) || 20));
+  const sources = sourcesForRun(scheduledTime);
   await withDatabase(env, async (client) => {
+    // Written first: a run that is killed (e.g. CPU limit) still leaves this trace.
+    await recordRun(client, "ingest-start", true, { sources: sources.map((s) => s.id) });
     try {
-      const result = await ingestSources(client, TABLE, SOURCES, { limitPerSource });
+      const result = await ingestSources(client, TABLE, sources, { limitPerSource });
       console.log("[ProductPulse ingest]", JSON.stringify(result));
       await recordRun(client, "ingest", result.sources.every((s) => !s.error), result);
     } catch (error) {
@@ -137,8 +151,9 @@ export default {
   // Ingestion and enrichment run on separate schedules, so each invocation gets its own CPU budget.
   // Work is awaited directly (not ctx.waitUntil): cron invocations may run up to 15 minutes,
   // whereas waitUntil work is cut off ~30 s after the handler returns.
-  async scheduled(controller: { cron?: string }, env: Env, _ctx: ScheduledContext): Promise<void> {
-    if (controller.cron === INGEST_CRON) await runIngestion(env);
+  async scheduled(controller: { cron?: string; scheduledTime?: number }, env: Env, _ctx: ScheduledContext): Promise<void> {
+    console.log("[ProductPulse cron]", controller.cron);
+    if (controller.cron === INGEST_CRON) await runIngestion(env, controller.scheduledTime ?? Date.now());
     else await runEnrichment(env);
   },
 

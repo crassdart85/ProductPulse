@@ -285,6 +285,7 @@ The `*/15` GitHub Actions schedule never fired after the workflow was added: onl
 - Publisher categories become tags at ingestion, and language is detected from the title.
 - `insertArticles` in `src/articles.ts` is now shared by the Worker and the Node ingestion script.
 - Tested end to end against local PostgreSQL with the live feeds (`scripts/test-ingest.ts`): 70 collected and saved on the first run, 0 duplicates saved on the second.
+- The first Worker ingestion slot (11:07 UTC) left no trace, while the enrichment run at 11:03 was recorded. The most likely cause is the run being killed by the Workers Free CPU limit while fetching and parsing all four feeds in one invocation. Changes: each ingestion run now handles **one source, in rotation** (each source is checked about hourly with 4 slots per hour), reads at most 150 KB per feed, and writes an `ingest-start` record before doing any work, so a killed run is visible in `lastRuns`.
 - `.github/workflows/ingest.yml` is now manual-only, kept for backfills and the optional OpenAI path.
 - `/api/enrichment` also reports `last_article_added_at` and `lastRuns`, the latest run of each scheduled job (ingest/enrich) with its result. Runs are recorded in a small `pipeline_runs` table (created automatically, 7 days of history), so the schedule can be verified even when no new articles arrive.
 
