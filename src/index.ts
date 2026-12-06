@@ -28,6 +28,66 @@ const handler = createMcpHandler(() => {
     }
   );
 
+  registerAppResource(
+    server,
+    "ProductPulse dashboard",
+    DASHBOARD_URI,
+    { description: "Bilingual AI, technology, product-management and MENA intelligence dashboard." },
+    async () => ({
+      contents: [{
+        uri: DASHBOARD_URI,
+        mimeType: RESOURCE_MIME_TYPE,
+        text: dashboardHtml,
+        _meta: { ui: { prefersBorder: true } }
+      }]
+    })
+  );
+
+  registerAppTool(
+    server,
+    "open_productpulse_dashboard",
+    {
+      title: "Open ProductPulse dashboard",
+      description: "Open the bilingual ProductPulse intelligence dashboard. Loads the latest indexed articles and trending topics. Optional region filter: global, mena, or egypt.",
+      inputSchema: z.object({
+        region: z.enum(["global", "mena", "egypt"]).optional(),
+        limit: z.number().int().min(5).max(30).default(20)
+      }),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+      _meta: {
+        ui: { resourceUri: DASHBOARD_URI },
+        "openai/toolInvocation/invoking": "Preparing ProductPulse intelligence",
+        "openai/toolInvocation/invoked": "ProductPulse dashboard is ready"
+      }
+    },
+    async ({ region, limit }) => {
+      const articles = await getArticles({ region, limit });
+      const topicCounts = new Map<string, number>();
+      for (const article of articles) {
+        for (const tag of article.tags ?? []) topicCounts.set(tag, (topicCounts.get(tag) ?? 0) + 1);
+      }
+      const topics = [...topicCounts.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 8)
+        .map(([topic, mentions]) => ({ topic, mentions }));
+      return {
+        content: [{
+          type: "text",
+          text: articles.length
+            ? "ProductPulse loaded " + articles.length + " indexed articles and " + topics.length + " trending topics."
+            : "ProductPulse is ready. No articles are indexed yet; configure Supabase and run ingestion."
+        }],
+        structuredContent: {
+          articles,
+          topics,
+          sources: SOURCES,
+          count: articles.length,
+          generatedAt: new Date().toISOString()
+        }
+      };
+    }
+  );
+
   server.registerTool(
     "get_latest_news",
     {
