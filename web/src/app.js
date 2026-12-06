@@ -20,7 +20,7 @@ const words = {
 const t = () => words[lang];
 const esc = value => String(value == null ? "" : value).replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
 const dateText = value => { if (!value) return ""; const d = new Date(value); return Number.isNaN(d.getTime()) ? "" : new Intl.DateTimeFormat(lang === "ar" ? "ar" : "en", { month:"short",day:"numeric",year:"numeric" }).format(d); };
-const localized = (a, base) => a[base + (lang === "ar" ? "_ar" : "_en")] || a[base + "_en"] || "";
+const localized = (a, base) => a[base + (lang === "ar" ? "_ar" : "_en")] || a[base + "_en"] || (base === "summary" ? a.description : "") || "";
 function filtered() {
   return articles.filter(a => (category === "all" || a.category === category) && (region === "all" || a.region === region) &&
     (!query || [a.title,a.description,a.summary_en,a.summary_ar].concat(a.tags || []).join(" ").toLowerCase().includes(query.toLowerCase())));
