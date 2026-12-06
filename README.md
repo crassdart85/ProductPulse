@@ -109,6 +109,24 @@ Optional repository variable:
 
 GitHub Actions schedules can be delayed during periods of high load. The cron interval is not a guaranteed execution time. The GitHub Actions schedule and Neon Free plan may be sufficient for an early prototype, but this does not make the entire deployed service cost-free: hosting and OpenAI API enrichment may incur separate charges.
 
+## Cloudflare Workers deployment (free-tier target)
+
+The standalone browser dashboard has a Cloudflare Workers entry point in `worker/index.js`. It serves the bundled dashboard as static assets and exposes read-only `/api/dashboard` and `/api/briefing` routes. PostgreSQL access uses Cloudflare Hyperdrive with the existing Neon database. This is a dashboard deployment; the existing Express MCP server remains a separate runtime and still needs a Workers-native MCP adapter before ChatGPT can connect directly to this Worker.
+
+Build the dashboard assets with `npm run build:worker-assets`. To deploy from a local terminal, first create a Hyperdrive configuration for Neon, replace the placeholder ID in `wrangler.jsonc`, authenticate Wrangler with `npx wrangler login`, then run `npm run deploy:worker`.
+
+Cloudflare Workers Free currently includes 100,000 requests/day and 10 ms CPU time per request. Hyperdrive Free currently includes 100,000 database queries/day; when free limits are exceeded, further operations fail until reset rather than automatically upgrading the account. These limits and plan terms can change. See the [Workers limits](https://developers.cloudflare.com/workers/platform/limits/) and [Hyperdrive pricing](https://developers.cloudflare.com/hyperdrive/platform/pricing/) documentation.
+
+### Create the Neon Hyperdrive connection
+
+1. In Cloudflare, open **Hyperdrive** and select **Create Configuration**.
+2. Name it `productpulse-neon`.
+3. Paste the Neon PostgreSQL connection string. Use the direct (non-pooled) Neon connection string because Hyperdrive provides its own connection pooling.
+4. Create the configuration and copy its ID into `wrangler.jsonc` in place of `REPLACE_WITH_CLOUDFLARE_HYPERDRIVE_ID`.
+5. Deploy the Worker. The dashboard will be available at `/` and `/dashboard`; `/health` checks the Worker and `/api/dashboard` reads articles from Neon.
+
+A Worker binding is not a secret: it references the Hyperdrive configuration by ID. The database password remains stored by Hyperdrive and is not embedded in the repository or browser assets.
+
 ## Container deployment
 
 A generic Dockerfile is included:
