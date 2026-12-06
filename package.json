@@ -8,7 +8,7 @@
     "node": ">=22.6.0"
   },
   "scripts": {
-    "dev": "tsx watch src/index.ts",
+    "dev": "npm run build:widget && tsx watch src/index.ts",
     "build": "npm run build:widget && tsc -p tsconfig.json",
     "start": "node dist/index.js",
     "ingest": "tsx src/ingest.ts",
