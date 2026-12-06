@@ -125,9 +125,20 @@ export interface EnrichRunResult {
   errors: string[];
 }
 
-/** Idempotent: adds the bookkeeping columns if this database predates them. */
+const ENRICH_COLUMNS = ["enriched_at", "enrich_attempts", "enrich_model", "enrich_error"];
+
+/**
+ * Idempotent migration for databases created before enrichment existed.
+ * Checks the catalog first: ALTER TABLE takes an exclusive lock even when it changes nothing.
+ */
 export async function ensureEnrichmentColumns(db: Queryable, table: string): Promise<void> {
   const t = assertTableName(table);
+  const { rows } = await db.query(
+    `SELECT count(*)::int AS n FROM information_schema.columns
+     WHERE table_schema = current_schema() AND table_name = $1 AND column_name = ANY($2)`,
+    [t, ENRICH_COLUMNS]
+  );
+  if ((rows[0] as { n: number }).n === ENRICH_COLUMNS.length) return;
   await db.query(`ALTER TABLE "${t}"
     ADD COLUMN IF NOT EXISTS "enriched_at" timestamptz,
     ADD COLUMN IF NOT EXISTS "enrich_attempts" integer NOT NULL DEFAULT 0,
@@ -136,6 +147,11 @@ export async function ensureEnrichmentColumns(db: Queryable, table: string): Pro
   // Older ingestion runs stored placeholder text; clear it so the UI shows its own fallback.
   await db.query(`UPDATE "${t}" SET "why_it_matters_en" = ''
     WHERE "enriched_at" IS NULL AND "why_it_matters_en" LIKE 'AI enrichment is not configured%'`);
+}
+
+/** Errors that mean "Workers AI is unavailable right now", not "this article is bad". */
+export function isCapacityError(message: string): boolean {
+  return /neurons?\b|daily (free )?allocation|quota|\b4006\b|\b429\b|rate.?limit|too many requests|capacity/i.test(message);
 }
 
 export async function enrichPending(
@@ -179,7 +195,7 @@ export async function enrichPending(
       result.failed++;
       result.errors.push(`${row.title.slice(0, 60)}: ${message.slice(0, 200)}`);
       // Daily free allocation exhausted or rate-limited: stop without burning attempts.
-      if (/neuron|quota|limit|429|capacity|exceeded/i.test(message)) {
+      if (isCapacityError(message)) {
         result.stoppedEarly = true;
         break;
       }
@@ -192,10 +208,9 @@ export async function enrichPending(
   return result;
 }
 
-/** Public, read-only progress summary (no article text, no secrets). */
+/** Public, read-only progress summary (no article text, no secrets). Never writes. */
 export async function enrichmentStatus(db: Queryable, table: string) {
   const t = assertTableName(table);
-  await ensureEnrichmentColumns(db, t);
   const { rows } = await db.query(
     `SELECT
        count(*)::int AS total,
