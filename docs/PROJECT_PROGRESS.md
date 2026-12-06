@@ -275,10 +275,10 @@ The Node/Express server was re-tested the same way after the refactor. This is a
 
 ### Pending
 
-- [ ] **Owner:** Create the Cloudflare Hyperdrive configuration for Neon.
-- [ ] **Owner:** Add `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets and the `HYPERDRIVE_ID` variable in GitHub (the deploy workflow injects the ID, so `wrangler.jsonc` can keep its placeholder).
+- [x] Cloudflare Hyperdrive configuration for Neon created (ID `f859bb1faffa49708c15011325dd4864`, direct Neon connection string, caching on) and set in `wrangler.jsonc`.
+- [ ] Connect the repository to the `productpulse` Worker with Cloudflare Workers Builds (chosen instead of an API token + GitHub Actions secrets).
 - [ ] **Owner:** Confirm the Cloudflare account is using the Free plan and that no paid services/add-ons are enabled.
-- [ ] Run the deploy workflow (first live deployment).
+- [ ] First live deployment via Workers Builds.
 - [ ] Smoke test passes against the deployed Worker (`/health`, `/api/dashboard` from Neon, `/mcp`).
 - [ ] Test the public dashboard in English and Arabic.
 - [ ] Verify mobile layout, filters, search, and briefing behavior against live data.
@@ -306,13 +306,14 @@ OpenAI API usage is billed separately from a ChatGPT subscription. AI enrichment
 
 ## 12. Recommended next steps
 
-1. **Create Hyperdrive (owner):** In Cloudflare, create a Hyperdrive configuration named `productpulse-neon` using the Neon **direct** (non-pooled) connection string. Do not share the connection string in chat. Copy the configuration ID.
-2. **Create an API token (owner):** Cloudflare → My Profile → API Tokens → *Edit Cloudflare Workers* template, scoped to this account. Note the account ID.
-3. **Add GitHub settings (owner):** Settings → Secrets and variables → Actions: secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`; variable `HYPERDRIVE_ID`. Optionally `WORKER_URL` once known.
-4. **Deploy:** Actions → *Deploy Cloudflare Worker* → Run workflow. It deploys and runs the smoke test; the job summary shows the Worker URL and results.
-5. **Validate the product experience:** Open the dashboard; check Arabic/English switching, search, region filters, briefing, and mobile layout.
-6. **Connect ChatGPT:** Register `https://<worker-url>/mcp` as the app's MCP endpoint and test the tools and dashboard widget in ChatGPT.
-7. **Expand sources and intelligence:** Add more source adapters, then decide on controlled AI enrichment.
+1. ~~Create Hyperdrive~~ (done 6 December 2026).
+2. **Connect the repo:** Cloudflare → Workers & Pages → Create → Import a repository → `crassdart85/ProductPulse`, branch `main`. Build command `npm run build:worker-assets`, deploy command `npx wrangler deploy`. GitHub asks the owner to authorize the Cloudflare app.
+3. **Smoke-test:** `node scripts/smoke-test.mjs https://<worker-url>`.
+4. **Validate the product experience:** Open the dashboard; check Arabic/English switching, search, region filters, briefing, and mobile layout.
+5. **Connect ChatGPT:** Register `https://<worker-url>/mcp` as the app's MCP endpoint and test the tools and dashboard widget in ChatGPT.
+6. **Expand sources and intelligence:** Add more source adapters, then decide on controlled AI enrichment.
+
+Deployment method: Cloudflare Workers Builds (Git integration) was chosen over the GitHub Actions workflow because it needs no long-lived API token. The Actions workflow is kept as a manual-only alternative.
 
 ---
 

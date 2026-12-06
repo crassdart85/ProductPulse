@@ -120,26 +120,27 @@ Cloudflare Workers Free currently includes 100,000 requests/day and 10 ms CPU ti
 1. In Cloudflare, open **Hyperdrive** and select **Create Configuration**.
 2. Name it `productpulse-neon`.
 3. Paste the Neon PostgreSQL connection string. Use the direct (non-pooled) Neon connection string because Hyperdrive provides its own connection pooling.
-4. Create the configuration and copy its ID.
+4. Create the configuration and copy its ID into `wrangler.jsonc`.
 
 A Worker binding is not a secret: it references the Hyperdrive configuration by ID. The database password remains stored by Hyperdrive and is not embedded in the repository or browser assets.
 
-### 2. Deploy with GitHub Actions (recommended)
+### 2. Deploy with Cloudflare Workers Builds (in use)
 
-Add these in **Settings → Secrets and variables → Actions**:
+The Worker `productpulse` is connected to this repository through Cloudflare's Git integration (Workers & Pages → the Worker → Settings → Build). Every push to `main` builds and deploys automatically. No API token or GitHub secret is required.
 
-| Name | Kind | Value |
-|---|---|---|
-| `CLOUDFLARE_API_TOKEN` | Secret | API token from the *Edit Cloudflare Workers* template |
-| `CLOUDFLARE_ACCOUNT_ID` | Secret | Your Cloudflare account ID |
-| `HYPERDRIVE_ID` | Variable | The Hyperdrive configuration ID |
-| `WORKER_URL` | Variable (optional) | e.g. `https://productpulse.<subdomain>.workers.dev` |
+- Build command: `npm run build:worker-assets`
+- Deploy command: `npx wrangler deploy`
+- The Hyperdrive configuration ID is committed in `wrangler.jsonc`. It is a reference, not a secret.
 
-Then run **Actions → Deploy Cloudflare Worker**. The workflow injects the Hyperdrive ID into `wrangler.jsonc`, deploys, and runs `scripts/smoke-test.mjs` against the live URL. It also runs on pushes to `main` that touch the Worker; until the settings above exist it skips with a notice.
+After a deploy, verify it with `node scripts/smoke-test.mjs https://<worker-url>`.
+
+### Alternative: GitHub Actions deploy
+
+`.github/workflows/deploy-worker.yml` can deploy instead (manual trigger only). It needs the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets and the `HYPERDRIVE_ID` variable. If you switch to it, disconnect Workers Builds to avoid double deploys.
 
 ### Deploy from a local terminal (alternative)
 
-Replace `REPLACE_WITH_CLOUDFLARE_HYPERDRIVE_ID` in `wrangler.jsonc` (do not commit it if you prefer to keep the placeholder), run `npx wrangler login`, then `npm run deploy:worker` and `node scripts/smoke-test.mjs https://<worker-url>`.
+Run `npx wrangler login`, then `npm run deploy:worker` and `node scripts/smoke-test.mjs https://<worker-url>`.
 
 ### Local Worker development
 

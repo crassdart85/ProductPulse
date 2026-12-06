@@ -1,5 +1,9 @@
 name: Deploy Cloudflare Worker
 
+# OPTIONAL alternative deploy path. Production deploys use Cloudflare Workers Builds (Git integration),
+# which builds from this repo on every push to main and needs no API token.
+# Use this workflow only if you prefer GitHub Actions deploys; then disable Workers Builds to avoid double deploys.
+#
 # Deploys the dashboard + read-only API + /mcp endpoint to Cloudflare Workers, then smoke-tests it.
 #
 # One-time owner setup (Settings → Secrets and variables → Actions):
@@ -11,16 +15,6 @@ name: Deploy Cloudflare Worker
 # Until those are set, the workflow skips deployment with a notice instead of failing.
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "worker/**"
-      - "src/**"
-      - "web/**"
-      - "scripts/**"
-      - "wrangler.jsonc"
-      - "package.json"
-      - ".github/workflows/deploy-worker.yml"
   workflow_dispatch:
     inputs:
       allow_empty:
@@ -84,7 +78,7 @@ jobs:
       - name: Set Hyperdrive binding
         if: steps.config.outputs.ready == 'true'
         run: |
-          sed -i "s/REPLACE_WITH_CLOUDFLARE_HYPERDRIVE_ID/${HYPERDRIVE_ID}/" wrangler.jsonc
+          sed -i -E "s/\"id\": \"[^\"]+\"/\"id\": \"${HYPERDRIVE_ID}\"/" wrangler.jsonc
           grep -q "$HYPERDRIVE_ID" wrangler.jsonc
 
       - name: Deploy
