@@ -4,6 +4,11 @@
   "main": "worker/index.ts",
   "compatibility_date": "2026-12-06",
   "compatibility_flags": ["nodejs_compat"],
+  // Wrangler runs this before every deploy/dev, so the dashboard assets exist
+  // regardless of the build command configured in Cloudflare Workers Builds.
+  "build": {
+    "command": "npm run build:worker-assets"
+  },
   "assets": {
     "directory": "./worker/public",
     "binding": "ASSETS",
