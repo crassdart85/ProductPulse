@@ -87,6 +87,17 @@ Never commit real credentials. Keep the Supabase service-role key server-side on
 
 The service-role key bypasses Row Level Security. It must never be exposed in a browser/widget bundle. Public article data is shared; user-specific bookmarks and preferences are intentionally deferred until a reliable authenticated user identity is available.
 
+## Container deployment
+
+A generic Dockerfile is included:
+
+```bash
+docker build -t productpulse .
+docker run --rm -p 3000:3000 --env-file .env productpulse
+```
+
+Configure the service's health check at `/` and expose the MCP endpoint at `/mcp`. Supply secrets through the hosting platform's environment-variable manager; do not bake them into the image.
+
 ## Scheduled ingestion
 
 The workflow at [`.github/workflows/ingest.yml`](.github/workflows/ingest.yml) runs every 15 minutes and can also be triggered manually from the Actions tab.
