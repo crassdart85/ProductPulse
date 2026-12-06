@@ -11,10 +11,11 @@ let region = "all";
 let query = "";
 let briefing = "";
 let busy = false;
+let standalone = false;
 
 const words = {
-  en: { strap:"PRODUCT INTELLIGENCE, WITHOUT THE NOISE", sub:"AI, technology & product intelligence for builders and decision-makers.", refresh:"Refresh", briefing:"Daily briefing", search:"Search intelligence…", all:"All", ai:"AI", technology:"Technology", product:"Product", startup:"Startups", global:"Global", mena:"MENA", egypt:"Egypt", latest:"Latest intelligence", trending:"Trending topics", why:"Why it matters", opportunity:"Product opportunity", read:"Read source", noData:"No articles indexed yet. Configure Supabase and run ingestion to bring the feed to life.", noResults:"No matching articles. Try another search or filter.", error:"Could not load intelligence. Check the server configuration and try again.", language:"العربية", regions:"All regions", high:"High", medium:"Medium", low:"Low", emptyTopics:"Topics appear after articles are indexed." },
-  ar: { strap:"ذكاء المنتجات، بلا ضجيج", sub:"ذكاء اصطناعي وتقنية وإدارة منتجات لصنّاع المنتجات وأصحاب القرار.", refresh:"تحديث", briefing:"موجز اليوم", search:"ابحث في المحتوى…", all:"الكل", ai:"ذكاء اصطناعي", technology:"تقنية", product:"منتجات", startup:"شركات ناشئة", global:"عالمي", mena:"الشرق الأوسط وشمال أفريقيا", egypt:"مصر", latest:"أحدث المستجدات", trending:"الموضوعات الرائجة", why:"لماذا يهمنا؟", opportunity:"فرصة للمنتج", read:"اقرأ المصدر", noData:"لا توجد مقالات مفهرسة بعد. أضف إعدادات Supabase وشغّل عملية جمع المحتوى.", noResults:"لا توجد نتائج مطابقة. جرّب كلمات بحث أو عوامل تصفية أخرى.", error:"تعذّر تحميل المحتوى. تحقق من إعدادات الخادم وحاول مجددًا.", language:"English", regions:"كل المناطق", high:"مرتفعة", medium:"متوسطة", low:"منخفضة", emptyTopics:"ستظهر الموضوعات بعد فهرسة المقالات." }
+  en: { strap:"PRODUCT INTELLIGENCE, WITHOUT THE NOISE", sub:"AI, technology & product intelligence for builders and decision-makers.", refresh:"Refresh", briefing:"Daily briefing", search:"Search intelligence…", all:"All", ai:"AI", technology:"Technology", product:"Product", startup:"Startups", global:"Global", mena:"MENA", egypt:"Egypt", latest:"Latest intelligence", trending:"Trending topics", why:"Why it matters", opportunity:"Product opportunity", read:"Read source", noData:"No articles indexed yet. Run the scheduled RSS ingestion to bring the feed to life.", noResults:"No matching articles. Try another search or filter.", error:"Could not load intelligence. Check the server configuration and try again.", language:"العربية", regions:"All regions", high:"High", medium:"Medium", low:"Low", emptyTopics:"Topics appear after articles are indexed." },
+  ar: { strap:"ذكاء المنتجات، بلا ضجيج", sub:"ذكاء اصطناعي وتقنية وإدارة منتجات لصنّاع المنتجات وأصحاب القرار.", refresh:"تحديث", briefing:"موجز اليوم", search:"ابحث في المحتوى…", all:"الكل", ai:"ذكاء اصطناعي", technology:"تقنية", product:"منتجات", startup:"شركات ناشئة", global:"عالمي", mena:"الشرق الأوسط وشمال أفريقيا", egypt:"مصر", latest:"أحدث المستجدات", trending:"الموضوعات الرائجة", why:"لماذا يهمنا؟", opportunity:"فرصة للمنتج", read:"اقرأ المصدر", noData:"لا توجد مقالات مفهرسة بعد. شغّل عملية جمع الأخبار المجدولة لبدء عرض المحتوى.", noResults:"لا توجد نتائج مطابقة. جرّب كلمات بحث أو عوامل تصفية أخرى.", error:"تعذّر تحميل المحتوى. تحقق من إعدادات الخادم وحاول مجددًا.", language:"English", regions:"كل المناطق", high:"مرتفعة", medium:"متوسطة", low:"منخفضة", emptyTopics:"ستظهر الموضوعات بعد فهرسة المقالات." }
 };
 const t = () => words[lang];
 const esc = value => String(value == null ? "" : value).replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
@@ -51,7 +52,7 @@ function render() {
   root.querySelector("#search-form").onsubmit = event => { event.preventDefault(); query = root.querySelector("#query").value.trim(); runSearch(); };
   root.querySelectorAll("[data-category]").forEach(el => el.onclick = () => { category = el.dataset.category; render(); });
   root.querySelectorAll("[data-region]").forEach(el => el.onclick = () => { region = el.dataset.region; category = "all"; refresh(); });
-  root.querySelectorAll("[data-url]").forEach(el => el.onclick = () => app.openLink({ url: el.dataset.url }));
+  root.querySelectorAll("[data-url]").forEach(el => el.onclick = () => standalone ? window.open(el.dataset.url, "_blank", "noopener,noreferrer") : app.openLink({ url: el.dataset.url }));
   const close = root.querySelector("#close-briefing");
   if (close) close.onclick = () => { briefing = ""; render(); };
   document.documentElement.dataset.theme = theme;
@@ -59,6 +60,16 @@ function render() {
 async function tool(name,args) {
   busy = true; render();
   try {
+    if (standalone) {
+      const params = new URLSearchParams(Object.entries(args || {}).filter(([, value]) => value !== undefined).map(([key, value]) => [key, String(value)]));
+      const endpoint = name === "get_daily_briefing" ? "/api/briefing" : "/api/dashboard";
+      const response = await fetch(endpoint + "?" + params.toString());
+      if (!response.ok) throw new Error("Dashboard API returned " + response.status);
+      const data = await response.json();
+      return name === "get_daily_briefing"
+        ? { content: [{ type: "text", text: data.briefing || "" }] }
+        : { structuredContent: data };
+    }
     const result = await app.callServerTool({ name, arguments: args });
     if (result.isError) throw new Error("MCP tool returned an error");
     return result;
@@ -107,4 +118,8 @@ app.connect().then(() => {
   if (context && context.locale && context.locale.toLowerCase().startsWith("ar")) lang = "ar";
   if (context && context.theme) theme = context.theme;
   render();
-}).catch(error => console.error("ProductPulse MCP Apps connection failed", error));
+}).catch(error => {
+  console.info("MCP host not detected; using standalone ProductPulse dashboard.", error);
+  standalone = true;
+  refresh();
+});
