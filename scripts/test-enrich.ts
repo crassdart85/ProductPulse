@@ -55,3 +55,9 @@ console.log("AI calls:", calls);
 console.log("normalizeTags:", normalizeTags(["Generative AI", "LLMs", "  ", "C++", "ذكاء اصطناعي"]));
 console.log("extractJson:", extractJson(responseText({ response: "<think>hmm</think> Sure! {\"a\":1} done" })));
 await db.end();
+
+const statusDb = new pg.Client({ connectionString: url });
+await statusDb.connect();
+const { enrichmentStatus } = await import("../src/enrich.js");
+console.log("status:", JSON.stringify(await enrichmentStatus(statusDb, "articles")));
+await statusDb.end();

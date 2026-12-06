@@ -2,7 +2,7 @@ import { Client } from "pg";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { buildBriefing, clampInt, selectArticles, trendingTopics, type ArticleQuery } from "../src/articles.js";
 import { createProductPulseServer, SERVER_VERSION } from "../src/mcp.js";
-import { enrichPending, type AiRunner } from "../src/enrich.js";
+import { enrichmentStatus, enrichPending, type AiRunner } from "../src/enrich.js";
 
 interface Env {
   HYPERDRIVE?: { connectionString: string };
@@ -103,8 +103,10 @@ async function runEnrichment(env: Env): Promise<void> {
 }
 
 export default {
-  async scheduled(_controller: unknown, env: Env, ctx: ScheduledContext): Promise<void> {
-    ctx.waitUntil(runEnrichment(env));
+  // Awaited directly (not ctx.waitUntil): cron invocations may run up to 15 minutes,
+  // whereas waitUntil work is cut off ~30 s after the handler returns.
+  async scheduled(_controller: unknown, env: Env, _ctx: ScheduledContext): Promise<void> {
+    await runEnrichment(env);
   },
 
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -128,6 +130,9 @@ export default {
       }
       if (url.pathname === "/api/dashboard") return await dashboard(request, env);
       if (url.pathname === "/api/briefing") return await briefing(request, env);
+      if (url.pathname === "/api/enrichment") {
+        return json(await withDatabase(env, (client) => enrichmentStatus(client, TABLE)));
+      }
       if (url.pathname === "/dashboard" || url.pathname === "/") {
         return env.ASSETS.fetch(new Request(new URL("/index.html", request.url), request));
       }

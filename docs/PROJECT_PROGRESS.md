@@ -263,6 +263,8 @@ Fix:
 - The ingestion job no longer writes the "AI enrichment is not configured" placeholder, and existing placeholders are cleared.
 - The OpenAI path in `src/ingest.ts` still works if `OPENAI_API_KEY` is set, but it is no longer needed and stays off under the cost policy.
 - Verified locally with a mocked AI binding against PostgreSQL (`scripts/test-enrich.ts`): fields written, tags normalized, quota exhaustion handled.
+- First live run enriched only 1 of 6 articles. The job had been started with `ctx.waitUntil()`, which Cloudflare cuts off about 30 s after the handler returns. It is now awaited directly, since cron invocations may run up to 15 minutes.
+- `GET /api/enrichment` gives a read-only progress summary: totals, enriched, pending, gave up, tagged, last run, and grouped recent errors (stored in the new `enrich_error` column).
 
 ## 10. Current status — completed vs pending
 

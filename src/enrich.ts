@@ -131,7 +131,8 @@ export async function ensureEnrichmentColumns(db: Queryable, table: string): Pro
   await db.query(`ALTER TABLE "${t}"
     ADD COLUMN IF NOT EXISTS "enriched_at" timestamptz,
     ADD COLUMN IF NOT EXISTS "enrich_attempts" integer NOT NULL DEFAULT 0,
-    ADD COLUMN IF NOT EXISTS "enrich_model" text`);
+    ADD COLUMN IF NOT EXISTS "enrich_model" text,
+    ADD COLUMN IF NOT EXISTS "enrich_error" text`);
   // Older ingestion runs stored placeholder text; clear it so the UI shows its own fallback.
   await db.query(`UPDATE "${t}" SET "why_it_matters_en" = ''
     WHERE "enriched_at" IS NULL AND "why_it_matters_en" LIKE 'AI enrichment is not configured%'`);
@@ -164,7 +165,7 @@ export async function enrichPending(
            summary_ar = $3, why_it_matters_en = $4, why_it_matters_ar = $5,
            product_opportunity_en = $6, product_opportunity_ar = $7,
            category = $8, relevance_score = $9, importance = $10, tags = $11,
-           enriched_at = now(), enrich_model = $12, enrich_attempts = enrich_attempts + 1
+           enriched_at = now(), enrich_model = $12, enrich_attempts = enrich_attempts + 1, enrich_error = NULL
          WHERE id = $1`,
         [
           row.id, e.summary_en, e.summary_ar, e.why_it_matters_en, e.why_it_matters_ar,
@@ -182,8 +183,34 @@ export async function enrichPending(
         result.stoppedEarly = true;
         break;
       }
-      await db.query(`UPDATE "${t}" SET enrich_attempts = enrich_attempts + 1 WHERE id = $1`, [row.id]);
+      await db.query(
+        `UPDATE "${t}" SET enrich_attempts = enrich_attempts + 1, enrich_error = $2 WHERE id = $1`,
+        [row.id, message.slice(0, 300)]
+      );
     }
   }
   return result;
+}
+
+/** Public, read-only progress summary (no article text, no secrets). */
+export async function enrichmentStatus(db: Queryable, table: string) {
+  const t = assertTableName(table);
+  await ensureEnrichmentColumns(db, t);
+  const { rows } = await db.query(
+    `SELECT
+       count(*)::int AS total,
+       count(*) FILTER (WHERE enriched_at IS NOT NULL)::int AS enriched,
+       count(*) FILTER (WHERE enriched_at IS NULL AND enrich_attempts < $1)::int AS pending,
+       count(*) FILTER (WHERE enriched_at IS NULL AND enrich_attempts >= $1)::int AS gave_up,
+       count(*) FILTER (WHERE cardinality(tags) > 0)::int AS tagged,
+       max(enriched_at) AS last_enriched_at
+     FROM "${t}"`,
+    [MAX_ATTEMPTS]
+  );
+  const errors = await db.query(
+    `SELECT enrich_error AS error, count(*)::int AS articles FROM "${t}"
+     WHERE enriched_at IS NULL AND enrich_error IS NOT NULL
+     GROUP BY enrich_error ORDER BY count(*) DESC LIMIT 5`
+  );
+  return { model: ENRICH_MODEL, ...(rows[0] as object), recentErrors: errors.rows };
 }

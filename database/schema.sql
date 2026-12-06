@@ -22,7 +22,8 @@ create table if not exists public.articles (
   -- AI enrichment bookkeeping (the Worker also adds these automatically if missing)
   enriched_at timestamptz,
   enrich_attempts integer not null default 0,
-  enrich_model text
+  enrich_model text,
+  enrich_error text
 );
 
 create index if not exists articles_published_at_idx on public.articles (published_at desc);
