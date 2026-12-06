@@ -149,7 +149,7 @@ async function main() {
   console.log(JSON.stringify({
     collected: collected.length,
     saved,
-    persistenceConfigured: Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY)
+    persistenceConfigured: Boolean(process.env.DATABASE_URL)
   }, null, 2));
 }
 
