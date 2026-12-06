@@ -331,12 +331,15 @@ export function renderWeekly(endDay: string, articles: BlogArticle[], lang: Lang
   const intro = one.intro;
   const script = `<script>
 document.getElementById("copy").addEventListener("click", async () => {
-  const el = document.getElementById("digest");
-  const html = el.innerHTML, text = el.innerText;
+  // Substack has its own title field, so the copy leaves out the digest's first heading.
+  const el = document.getElementById("digest").cloneNode(true);
+  const first = el.querySelector("h1"); if (first) first.remove();
+  const html = el.innerHTML, text = el.innerText || el.textContent;
   try {
     await navigator.clipboard.write([new ClipboardItem({"text/html": new Blob([html], {type: "text/html"}), "text/plain": new Blob([text], {type: "text/plain"})})]);
   } catch (e) {
-    const r = document.createRange(); r.selectNodeContents(el); const s = getSelection(); s.removeAllRanges(); s.addRange(r); document.execCommand("copy"); s.removeAllRanges();
+    document.body.appendChild(el); el.style.position = "fixed"; el.style.left = "-9999px";
+    const r = document.createRange(); r.selectNodeContents(el); const s = getSelection(); s.removeAllRanges(); s.addRange(r); document.execCommand("copy"); s.removeAllRanges(); el.remove();
   }
   document.getElementById("copy").textContent = ${JSON.stringify(w.copied)} + " ✓";
 });
