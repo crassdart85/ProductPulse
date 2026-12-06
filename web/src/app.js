@@ -69,7 +69,7 @@ async function tool(name,args) {
   } finally { busy = false; render(); }
 }
 async function refresh() {
-  const result = await tool("open_productpulse_dashboard", { region: region === "all" ? undefined : region, limit: 20 });
+  const result = await tool("get_dashboard_data", { region: region === "all" ? undefined : region, limit: 20 });
   if (result && result.structuredContent) {
     articles = result.structuredContent.articles || [];
     topics = result.structuredContent.topics || [];
