@@ -1,6 +1,6 @@
 import * as z from "zod/v4";
 import { assertTableName, STORY_KEY, type Queryable } from "./articles.js";
-import { describeResult, ENRICH_MODEL, ensureEnrichmentColumns, extractJson, isCapacityError, responseText, type AiRunner } from "./enrich.js";
+import { describeResult, ensureEnrichmentColumns, extractJson, isCapacityError, responseText, type AiRunner } from "./enrich.js";
 
 /**
  * Story de-duplication. Articles about the same specific news event (from one source or several)
@@ -9,6 +9,12 @@ import { describeResult, ENRICH_MODEL, ensureEnrichmentColumns, extractJson, isC
  * Grouping runs in the enrichment cron with ONE AI call per batch: it compares newly analysed
  * articles with recent ones and says which report the same event.
  */
+
+/**
+ * A fast non-reasoning model: matching headlines needs a short, direct answer. The reasoning model
+ * used for analysis spent its whole token budget thinking on this task and returned no answer.
+ */
+export const STORY_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 
 interface Candidate {
   id: string;
@@ -24,7 +30,7 @@ For each NEW article decide whether it reports the SAME specific news event as a
 - Same event: the same announcement, release, statement, deal, incident, hearing or report, even if worded differently or quoted/summarised by another outlet or a newsletter roundup.
 - NOT the same: different events about the same company or topic (e.g. two different Nvidia stories, two different model releases).
 Return ONE JSON object, no markdown: {"same": {"n1": "e4", "n2": null, "n3": "n1"}} with an entry for every NEW ref. Use null when there is no match. When unsure, use null.
-Decide quickly from the titles; keep any reasoning short.`;
+Answer with the JSON object only.`;
 
 const GroupSchema = z.object({ same: z.record(z.string(), z.string().nullable()) });
 
@@ -68,14 +74,13 @@ export async function assignStories(db: Queryable, ai: AiRunner, table: string, 
   const input = {
     messages: [{ role: "system", content: GROUP_PROMPT }, { role: "user", content: JSON.stringify(payload) }],
     temperature: 0,
-    // Generous: the model reasons before answering, and reasoning counts against this limit.
-    max_completion_tokens: 6000
+    max_tokens: 600
   };
   try {
-    result = await ai.run(ENRICH_MODEL, { ...input, response_format: { type: "json_object" } });
+    result = await ai.run(STORY_MODEL, { ...input, response_format: { type: "json_object" } });
   } catch (error) {
     if (isCapacityError(error instanceof Error ? error.message : String(error))) throw error;
-    result = await ai.run(ENRICH_MODEL, input);
+    result = await ai.run(STORY_MODEL, input);
   }
   let parsed: unknown;
   try {
