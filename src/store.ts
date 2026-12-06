@@ -1,5 +1,6 @@
 import { Pool } from "pg";
 import type { Article } from "./types.js";
+import { assertTableName, selectArticles, type ArticleQuery } from "./articles.js";
 
 let pool: Pool | null = null;
 const table = process.env.DATABASE_TABLE || "articles";
@@ -8,9 +9,7 @@ function getPool(): Pool | null {
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString) return null;
 
-  if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(table)) {
-    throw new Error("DATABASE_TABLE must be a simple PostgreSQL table name");
-  }
+  assertTableName(table);
 
   pool ??= new Pool({
     connectionString,
@@ -58,44 +57,8 @@ export async function saveArticles(articles: Article[]): Promise<number> {
   return saved;
 }
 
-export async function getArticles(options: {
-  query?: string;
-  category?: string;
-  region?: string;
-  limit?: number;
-} = {}): Promise<Article[]> {
+export async function getArticles(options: ArticleQuery = {}): Promise<Article[]> {
   const db = getPool();
   if (!db) return [];
-
-  const conditions: string[] = [];
-  const values: unknown[] = [];
-
-  if (options.category) {
-    values.push(options.category);
-    conditions.push(`"category" = $${values.length}`);
-  }
-  if (options.region) {
-    values.push(options.region);
-    conditions.push(`"region" = $${values.length}`);
-  }
-  if (options.query) {
-    const safeQuery = options.query.trim().slice(0, 160);
-    if (safeQuery) {
-      values.push(`%${safeQuery}%`);
-      const parameter = `$${values.length}`;
-      conditions.push(`("title" ILIKE ${parameter} OR "description" ILIKE ${parameter} OR "summary_en" ILIKE ${parameter} OR "summary_ar" ILIKE ${parameter})`);
-    }
-  }
-
-  const limit = Math.max(1, Math.min(100, Math.floor(options.limit ?? 20)));
-  values.push(limit);
-  const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
-
-  const result = await db.query(
-    `SELECT * FROM "${table}" ${where}
-     ORDER BY "published_at" DESC NULLS LAST, "created_at" DESC
-     LIMIT $${values.length}`,
-    values
-  );
-  return result.rows as Article[];
+  return selectArticles(db, table, options);
 }
