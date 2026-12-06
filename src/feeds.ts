@@ -58,11 +58,16 @@ function atomLink(block: string): string {
   return decodeEntities(attr(alternate ?? links[0] ?? "", "href") ?? "");
 }
 
-function canonicalUrl(raw: string): string | null {
+const TRACKING_PARAMS = /^(utm_[a-z_]+|fbclid|gclid|dclid|msclkid|mc_cid|mc_eid|_hsenc|_hsmi|mkt_tok|igshid|ref_src|cmpid|guccounter)$/i;
+
+/** Same page → same URL: drops #fragments and tracking parameters, keeps meaningful query strings. */
+export function canonicalUrl(raw: string): string | null {
   try {
     const url = new URL(raw.trim());
     if (url.protocol !== "http:" && url.protocol !== "https:") return null;
     url.hash = "";
+    for (const key of [...url.searchParams.keys()]) if (TRACKING_PARAMS.test(key)) url.searchParams.delete(key);
+    url.hostname = url.hostname.toLowerCase();
     return url.toString();
   } catch {
     return null;

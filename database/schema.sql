@@ -23,8 +23,11 @@ create table if not exists public.articles (
   enriched_at timestamptz,
   enrich_attempts integer not null default 0,
   enrich_model text,
-  enrich_error text
+  enrich_error text,
+  story_id uuid -- articles reporting the same news event share this id
 );
+
+create index if not exists articles_story_id_idx on public.articles (story_id);
 
 create index if not exists articles_published_at_idx on public.articles (published_at desc);
 create index if not exists articles_category_idx on public.articles (category);

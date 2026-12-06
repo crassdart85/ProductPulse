@@ -1,6 +1,6 @@
 import * as z from "zod/v4";
-import { assertTableName, type Queryable } from "./articles.js";
-import { ENRICH_MODEL, extractJson, isCapacityError, responseText, type AiRunner } from "./enrich.js";
+import { alsoCoveredSql, assertTableName, coverageBySource, LEAD_ORDER, STORY_KEY, type Queryable } from "./articles.js";
+import { ENRICH_MODEL, ensureEnrichmentColumns, extractJson, isCapacityError, responseText, type AiRunner } from "./enrich.js";
 import type { Article } from "./types.js";
 
 /**
@@ -33,50 +33,86 @@ export interface DayIntro {
 type BlogArticle = Pick<Article,
   "title" | "url" | "source_name" | "published_at" | "description" | "summary_en" | "summary_ar" |
   "why_it_matters_en" | "why_it_matters_ar" | "product_opportunity_en" | "product_opportunity_ar" |
-  "importance" | "relevance_score" | "tags"> & { enriched: boolean };
+  "importance" | "relevance_score" | "tags" | "also_covered"> & { enriched: boolean };
 
-const DAY_EXPR = `(("published_at" AT TIME ZONE '${TIME_ZONE}')::date)`;
 const RANK = `CASE "importance" WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END, "relevance_score" DESC, "published_at" DESC`;
-const ARTICLE_FIELDS = `title, url, source_name, published_at, description, summary_en, summary_ar,
-  why_it_matters_en, why_it_matters_ar, product_opportunity_en, product_opportunity_ar,
-  importance, relevance_score, tags, (enriched_at IS NOT NULL) AS enriched`;
+const ARTICLE_FIELDS = `r.title, r.url, r.source_name, r.published_at, r.description, r.summary_en, r.summary_ar,
+  r.why_it_matters_en, r.why_it_matters_ar, r.product_opportunity_en, r.product_opportunity_ar,
+  r.importance, r.relevance_score, r.tags, (r.enriched_at IS NOT NULL) AS enriched`;
+
+/**
+ * One row per story (its lead article), with the day the story first appeared (Riyadh time).
+ * A story is shown once, on its first day; later articles about it appear under "also covered by".
+ */
+function storiesCte(table: string, fromDayExpr: string): string {
+  const t = assertTableName(table);
+  return `WITH s AS (
+    SELECT *, ${STORY_KEY} AS story_key,
+      to_char(((min(published_at) OVER (PARTITION BY ${STORY_KEY})) AT TIME ZONE '${TIME_ZONE}')::date, 'YYYY-MM-DD') AS story_day,
+      row_number() OVER (PARTITION BY ${STORY_KEY} ORDER BY ${LEAD_ORDER}) AS story_rank
+    FROM "${t}" WHERE published_at IS NOT NULL AND published_at >= ((${fromDayExpr})::date - 10)
+  )`;
+}
+
+/** Runs a story query; on a database that predates story grouping, adds the columns once and retries. */
+async function withStoryColumns<T>(db: Queryable, table: string, run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    if (!/story_id/.test(error instanceof Error ? error.message : String(error))) throw error;
+    await ensureEnrichmentColumns(db, table);
+    return run();
+  }
+}
+
+/** RANK, qualified for the row alias r. */
+const RANK_R = () => RANK.replace(/"(\w+)"/g, "r.$1");
 
 export function isDay(value: string): boolean {
   return /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
 }
 
 export async function listDays(db: Queryable, table: string, limit = 30): Promise<DayEntry[]> {
-  const t = assertTableName(table);
-  const { rows } = await db.query(
-    `SELECT to_char(${DAY_EXPR}, 'YYYY-MM-DD') AS day, count(*)::int AS count,
-            count(*) FILTER (WHERE enriched_at IS NOT NULL)::int AS enriched,
-            (array_agg(title ORDER BY ${RANK}))[1] AS headline
-     FROM "${t}" WHERE "published_at" IS NOT NULL
-     GROUP BY 1 ORDER BY 1 DESC LIMIT $1`,
-    [limit]
-  );
-  return rows as DayEntry[];
+  return withStoryColumns(db, table, async () => {
+    const { rows } = await db.query(
+      `${storiesCte(table, `(now() AT TIME ZONE '${TIME_ZONE}')::date - ($1::int + 20)`)}
+       SELECT story_day AS day, count(*)::int AS count,
+              count(*) FILTER (WHERE enriched_at IS NOT NULL)::int AS enriched,
+              (array_agg(title ORDER BY ${RANK}))[1] AS headline
+       FROM s WHERE story_rank = 1
+       GROUP BY story_day ORDER BY story_day DESC LIMIT $1`,
+      [limit]
+    );
+    return rows as DayEntry[];
+  });
 }
 
 export async function articlesForDay(db: Queryable, table: string, day: string): Promise<BlogArticle[]> {
-  const t = assertTableName(table);
-  const { rows } = await db.query(
-    `SELECT ${ARTICLE_FIELDS} FROM "${t}" WHERE ${DAY_EXPR} = $1::date ORDER BY ${RANK} LIMIT 40`,
-    [day]
-  );
-  return rows as BlogArticle[];
+  return withStoryColumns(db, table, async () => {
+    const { rows } = await db.query(
+      `${storiesCte(table, "$1::text")}
+       SELECT ${ARTICLE_FIELDS}, ${alsoCoveredSql(table)} AS also_covered
+       FROM s r WHERE r.story_rank = 1 AND r.story_day = $1::text
+       ORDER BY ${RANK_R()} LIMIT 40`,
+      [day]
+    );
+    return rows as BlogArticle[];
+  });
 }
 
 /** The week's most important enriched articles, for the Substack-ready digest. */
 export async function articlesForWeek(db: Queryable, table: string, endDay: string, limit = 8): Promise<BlogArticle[]> {
-  const t = assertTableName(table);
-  const { rows } = await db.query(
-    `SELECT ${ARTICLE_FIELDS} FROM "${t}"
-     WHERE ${DAY_EXPR} BETWEEN ($1::date - 6) AND $1::date AND enriched_at IS NOT NULL
-     ORDER BY ${RANK} LIMIT $2`,
-    [endDay, limit]
-  );
-  return rows as BlogArticle[];
+  return withStoryColumns(db, table, async () => {
+    const { rows } = await db.query(
+      `${storiesCte(table, "$1::text")}
+       SELECT ${ARTICLE_FIELDS}, ${alsoCoveredSql(table)} AS also_covered
+       FROM s r WHERE r.story_rank = 1 AND r.enriched_at IS NOT NULL
+         AND r.story_day::date BETWEEN ($1::text::date - 6) AND $1::text::date
+       ORDER BY ${RANK_R()} LIMIT $2`,
+      [endDay, limit]
+    );
+    return rows as BlogArticle[];
+  });
 }
 
 async function ensureBlogTable(db: Queryable): Promise<void> {
@@ -176,7 +212,7 @@ const WORDS = {
     archive: "All briefings", rss: "RSS feed", weekly: "Weekly digest", switch: "العربية", empty: "No articles for this day.",
     aiNote: "Summaries and analysis are AI-generated from public sources. Always check the original article.",
     weekOf: "Week ending", copy: "Copy for Substack", copied: "Copied", substackHint: "Click “Copy for Substack”, then paste into a new Substack post. Formatting and links are kept.",
-    dashboard: "Live dashboard", home: "Blog"
+    dashboard: "Live dashboard", home: "Blog", alsoCovered: "Also covered by"
   },
   ar: {
     blog: "مدونة ProductPulse", daily: "الموجز اليومي", tagline: "الذكاء الاصطناعي والتقنية وإدارة المنتجات — بعدسة منتجات الشرق الأوسط وشمال أفريقيا.",
@@ -185,7 +221,7 @@ const WORDS = {
     archive: "كل الموجزات", rss: "خلاصة RSS", weekly: "الملخص الأسبوعي", switch: "English", empty: "لا توجد مقالات لهذا اليوم.",
     aiNote: "الملخصات والتحليلات مولَّدة بالذكاء الاصطناعي من مصادر عامة. راجِع المقال الأصلي دائمًا.",
     weekOf: "الأسبوع المنتهي في", copy: "انسخ إلى Substack", copied: "تم النسخ", substackHint: "اضغط «انسخ إلى Substack» ثم الصق في منشور جديد على Substack. يُحتفَظ بالتنسيق والروابط.",
-    dashboard: "لوحة المتابعة", home: "المدونة"
+    dashboard: "لوحة المتابعة", home: "المدونة", alsoCovered: "تغطية أخرى"
   }
 } as const;
 
@@ -223,6 +259,7 @@ ${a.enriched ? "" : `<p class="note"><em>${esc(w.pending)}</em></p>`}
 ${why ? `<p><strong>${esc(w.why)}:</strong> ${esc(why)}</p>` : ""}
 ${opp ? `<p><strong>✦ ${esc(w.opportunity)}:</strong> ${esc(opp)}</p>` : ""}
 ${!forEmail && tags.length ? `<p class="tags">${tags.map((t) => `<span>#${esc(t)}</span>`).join(" ")}</p>` : ""}
+${a.also_covered?.length ? `<p class="meta">${esc(w.alsoCovered)}: ${coverageBySource(a.also_covered).map((o) => `<a href="${esc(safeUrl(o.url))}" title="${esc(o.title)}">${esc(o.source)}</a>${o.count > 1 ? ` ×${o.count}` : ""}`).join(" · ")}</p>` : ""}
 ${forEmail ? `<p><a href="${esc(safeUrl(a.url))}">${esc(w.read)} →</a></p>` : ""}
 </article>`;
 }

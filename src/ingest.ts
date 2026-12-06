@@ -6,6 +6,7 @@ import { saveArticles } from "./store.js";
 import type { Article } from "./types.js";
 import * as z from "zod/v4";
 import { normalizeTags } from "./enrich.js";
+import { canonicalUrl as canonicalizeUrl } from "./feeds.js";
 
 const parser = new Parser({
   timeout: 15000,
@@ -102,15 +103,8 @@ async function main() {
         const title = item.title?.trim();
         if (!rawUrl || !title) continue;
 
-        let canonicalUrl: string;
-        try {
-          const parsed = new URL(rawUrl);
-          if (!["http:", "https:"].includes(parsed.protocol)) continue;
-          parsed.hash = "";
-          canonicalUrl = parsed.toString();
-        } catch {
-          continue;
-        }
+        const canonicalUrl = canonicalizeUrl(rawUrl);
+        if (!canonicalUrl) continue;
         if (seen.has(canonicalUrl)) continue;
         seen.add(canonicalUrl);
 

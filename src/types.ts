@@ -21,6 +21,8 @@ export interface Article {
   tags: string[];
   created_at?: string;
   enriched_at?: string | null;
+  /** Other articles reporting the same story (set by collapsed queries). */
+  also_covered?: { source: string; title: string; url: string }[] | null;
 }
 
 export interface SourceDefinition {

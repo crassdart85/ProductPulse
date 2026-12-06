@@ -173,7 +173,7 @@ export interface EnrichRunResult {
   errors: string[];
 }
 
-const ENRICH_COLUMNS = ["enriched_at", "enrich_attempts", "enrich_model", "enrich_error"];
+const ENRICH_COLUMNS = ["enriched_at", "enrich_attempts", "enrich_model", "enrich_error", "story_id"];
 
 /**
  * Idempotent migration for databases created before enrichment existed.
@@ -191,7 +191,9 @@ export async function ensureEnrichmentColumns(db: Queryable, table: string): Pro
     ADD COLUMN IF NOT EXISTS "enriched_at" timestamptz,
     ADD COLUMN IF NOT EXISTS "enrich_attempts" integer NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS "enrich_model" text,
-    ADD COLUMN IF NOT EXISTS "enrich_error" text`);
+    ADD COLUMN IF NOT EXISTS "enrich_error" text,
+    ADD COLUMN IF NOT EXISTS "story_id" uuid`);
+  await db.query(`CREATE INDEX IF NOT EXISTS "${t}_story_id_idx" ON "${t}" ("story_id")`);
   // Older ingestion runs stored placeholder text; clear it so the UI shows its own fallback.
   await db.query(`UPDATE "${t}" SET "why_it_matters_en" = ''
     WHERE "enriched_at" IS NULL AND "why_it_matters_en" LIKE 'AI enrichment is not configured%'`);
@@ -276,5 +278,18 @@ export async function enrichmentStatus(db: Queryable, table: string) {
      WHERE enriched_at IS NULL AND enrich_error IS NOT NULL
      GROUP BY enrich_error ORDER BY count(*) DESC LIMIT 5`
   );
-  return { model: ENRICH_MODEL, ...(rows[0] as object), recentErrors: errors.rows };
+  let stories: unknown = null;
+  try {
+    stories = (await db.query(
+      `SELECT count(DISTINCT COALESCE(story_id, id))::int AS stories,
+              count(*) FILTER (WHERE story_id IS NOT NULL)::int AS grouped_articles,
+              count(*) FILTER (WHERE story_id IS NULL AND enriched_at IS NOT NULL)::int AS waiting_for_grouping,
+              (SELECT count(*)::int FROM (SELECT story_id FROM "${t}" WHERE story_id IS NOT NULL
+                 GROUP BY story_id HAVING count(*) > 1) m) AS multi_source_stories
+       FROM "${t}"`
+    )).rows[0];
+  } catch {
+    stories = null; // story_id column not created yet
+  }
+  return { model: ENRICH_MODEL, ...(rows[0] as object), stories, recentErrors: errors.rows };
 }

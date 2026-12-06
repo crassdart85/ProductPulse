@@ -4,6 +4,7 @@ import { buildBriefing, clampInt, latestRuns, recordRun, selectArticles, trendin
 import { createProductPulseServer, SERVER_VERSION } from "../src/mcp.js";
 import { enrichmentStatus, enrichPending, type AiRunner } from "../src/enrich.js";
 import { ingestSources } from "../src/feeds.js";
+import { assignStories } from "../src/stories.js";
 import {
   addDays, articlesForDay, articlesForWeek, generateRecentIntros, getIntro, isDay, listDays,
   renderFeed, renderIndex, renderPost, renderWeekly, riyadhToday, type Lang
@@ -114,7 +115,15 @@ async function runEnrichment(env: Env): Promise<void> {
       console.log("[ProductPulse enrich]", JSON.stringify(result));
       let introFor: string | null = null;
       let introError: string | undefined;
+      let stories: { considered: number; grouped: number } | undefined;
+      let storyError: string | undefined;
       if (!result.stoppedEarly) {
+        // Group same-story articles before the day's intro is written, so the intro sees one item per story.
+        try {
+          stories = await assignStories(client, ai, TABLE);
+        } catch (error) {
+          storyError = String(error instanceof Error ? error.message : error).slice(0, 200);
+        }
         try {
           introFor = await generateRecentIntros(client, ai, TABLE);
         } catch (error) {
@@ -123,7 +132,8 @@ async function runEnrichment(env: Env): Promise<void> {
       }
       await recordRun(client, "enrich", result.failed === 0 || result.enriched > 0, {
         attempted: result.attempted, enriched: result.enriched, failed: result.failed, stoppedEarly: result.stoppedEarly,
-        ...(introFor ? { blogIntro: introFor } : {}), ...(introError ? { blogIntroError: introError } : {})
+        ...(introFor ? { blogIntro: introFor } : {}), ...(introError ? { blogIntroError: introError } : {}),
+        ...(stories ? { stories } : {}), ...(storyError ? { storyError } : {})
       });
     } catch (error) {
       await recordRun(client, "enrich", false, { error: String(error instanceof Error ? error.message : error).slice(0, 300) });

@@ -306,6 +306,18 @@ An automatic, bilingual blog served by the Worker (`src/blog.ts`). It is free an
 - Pages are cached (5 min for today, 1 h for past days) to stay well within free limits. All article text is HTML-escaped (verified with injected markup) and links are restricted to http(s).
 - Checked locally with Playwright screenshots (desktop English, mobile Arabic RTL, weekly page); the feed validates as XML.
 
+## 9f. Duplicate stories (6 December 2026)
+
+Before this change, only exact duplicates were blocked (unique URL, `#fragment` removed). A check of the live data found the same news reported several times: Nvidia/Jensen Huang's Senate testimony 5–6×, the OpenAI–Anthropic cryptography statement 3×, and the air-breathing satellites story 2× (an article plus a newsletter roundup). These repeats appeared in briefings and Substack posts.
+
+Fix:
+
+- **URL cleanup** (`canonicalUrl` in `src/feeds.ts`, also used by the Node ingestion): tracking parameters (`utm_*`, `fbclid`, `gclid`, …) and fragments are removed and the host is lowercased, so the same page is stored once.
+- **Story grouping** (`src/stories.ts`): the enrichment cron makes ONE Workers AI call per batch (up to 30 newly analysed articles). It compares them with the previous 3 days' articles and assigns a shared `story_id` when they report the same specific event. Related but different events (e.g. two different Nvidia stories) stay separate, and when unsure the model answers "no match". Chained matches are resolved safely.
+- **One story, many sources** everywhere readers see articles: the API/dashboard, MCP tools, briefings, the blog, RSS, the weekly digest and the Substack pages. They show the lead article (analysed first, then importance, relevance, original reporting before roundup/"Quoting" posts) plus an **"Also covered by"** line (`تغطية أخرى` in Arabic), grouped per publisher (e.g. "TechCrunch ×3"). On the blog, each story appears only on the day it first broke.
+- New column `story_id` (plus index) is added automatically; queries fall back safely on databases that predate it. `/api/enrichment` reports story statistics.
+- Local test against the real articles (`scripts/test-stories.ts`): the three known clusters were grouped (72 articles → 66 stories), roundups never led a story, and every story appeared on exactly one blog day.
+
 ## 10. Current status — completed vs pending
 
 ### Completed

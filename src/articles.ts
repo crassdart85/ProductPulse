@@ -1,5 +1,6 @@
 import type { Article } from "./types.js";
 
+
 /**
  * Runtime-neutral article queries and formatting.
  * Used by the Node/Express server (pg Pool) and the Cloudflare Worker (pg Client over Hyperdrive),
@@ -17,10 +18,48 @@ export interface ArticleQuery {
   limit?: number;
 }
 
+/** "Also covered by" grouped per publisher: first link per source, with a count when it covered the story more than once. */
+export function coverageBySource(list: { source: string; title: string; url: string }[] | null | undefined) {
+  const bySource = new Map<string, { source: string; title: string; url: string; count: number }>();
+  for (const item of list ?? []) {
+    const entry = bySource.get(item.source);
+    if (entry) entry.count++;
+    else bySource.set(item.source, { ...item, count: 1 });
+  }
+  return [...bySource.values()];
+}
+
 export interface TrendingTopic {
   topic: string;
   mentions: number;
 }
+
+/** Key used to group articles; articles not yet grouped are their own story. */
+export const STORY_KEY = `COALESCE("story_id", "id")`;
+
+/**
+ * Which article leads a story: analysed first, then importance and relevance, original reporting
+ * before roundups/quote posts, then the longer description.
+ */
+export const LEAD_ORDER = `("enriched_at" IS NULL),
+  CASE "importance" WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END,
+  "relevance_score" DESC,
+  CASE WHEN "title" ILIKE 'The Download%' OR "title" ILIKE 'Quoting %' THEN 1 ELSE 0 END,
+  length("description") DESC, "published_at" ASC`;
+
+export interface AlsoCovered {
+  source: string;
+  title: string;
+  url: string;
+}
+
+/** SQL for the other articles of the same story as row alias `r` (JSON array, or NULL). */
+export function alsoCoveredSql(table: string): string {
+  const t = assertTableName(table);
+  return `(SELECT json_agg(json_build_object('source', o.source_name, 'title', o.title, 'url', o.url) ORDER BY o.published_at)
+           FROM "${t}" o WHERE COALESCE(o.story_id, o.id) = r.story_key AND o.id <> r.id)`;
+}
+
 
 export const CATEGORIES = ["ai", "technology", "product", "startup"] as const;
 export const REGIONS = ["global", "mena", "egypt"] as const;
@@ -57,13 +96,33 @@ export async function selectArticles(db: Queryable, table: string, options: Arti
 
   values.push(clampInt(options.limit, 1, 100, 20));
   const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
-  const result = await db.query(
-    `SELECT ${ARTICLE_COLUMNS} FROM "${assertTableName(table)}" ${where}
-     ORDER BY "published_at" DESC NULLS LAST, "created_at" DESC
-     LIMIT $${values.length}`,
-    values
-  );
-  return result.rows as Article[];
+  const t = assertTableName(table);
+  try {
+    // One row per story: the lead article, with the story's other articles in also_covered.
+    const result = await db.query(
+      `WITH ranked AS (
+         SELECT *, ${STORY_KEY} AS story_key,
+                row_number() OVER (PARTITION BY ${STORY_KEY} ORDER BY ${LEAD_ORDER}) AS story_rank
+         FROM "${t}" ${where}
+       )
+       SELECT ${ARTICLE_COLUMNS.replace(/(^|,\s*)(\w+)/g, "$1r.$2")}, ${alsoCoveredSql(t)} AS also_covered
+       FROM ranked r WHERE r.story_rank = 1
+       ORDER BY r.published_at DESC NULLS LAST, r.created_at DESC
+       LIMIT $${values.length}`,
+      values
+    );
+    return result.rows as Article[];
+  } catch (error) {
+    // Databases created before story grouping have no story_id column yet: fall back to plain rows.
+    if (!/story_id/.test(error instanceof Error ? error.message : String(error))) throw error;
+    const result = await db.query(
+      `SELECT ${ARTICLE_COLUMNS} FROM "${t}" ${where}
+       ORDER BY "published_at" DESC NULLS LAST, "created_at" DESC
+       LIMIT $${values.length}`,
+      values
+    );
+    return result.rows as Article[];
+  }
 }
 
 export function clampInt(value: unknown, min: number, max: number, fallback: number): number {
@@ -96,6 +155,9 @@ export function buildBriefing(articles: Article[], language: "en" | "ar"): strin
       summary || article.description,
       `${language === "ar" ? "الأهمية" : "Why it matters"}: ${why || (language === "ar" ? "لا يتوفر تحليل بعد." : "Analysis not available yet.")}`,
       opportunity ? `${language === "ar" ? "فرصة منتج" : "Product opportunity"}: ${opportunity}` : "",
+      article.also_covered?.length
+        ? `${language === "ar" ? "تغطية أخرى" : "Also covered by"}: ${coverageBySource(article.also_covered).map((o) => o.count > 1 ? `${o.source} ×${o.count}` : o.source).join(", ")}`
+        : "",
       article.url
     ].filter(Boolean).join("\n");
   }).join("\n\n");
