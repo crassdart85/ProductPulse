@@ -8,7 +8,8 @@ export interface Article {
   published_at: string | null;
   description: string;
   language: Language | "unknown";
-  category: string;
+  category: "ai" | "technology" | "product" | "startup";
+  region: "global" | "mena" | "egypt";
   summary_en: string;
   summary_ar: string;
   why_it_matters_en: string;
