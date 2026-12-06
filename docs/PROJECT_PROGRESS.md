@@ -317,7 +317,7 @@ The `*/15` GitHub Actions schedule never fired after the workflow was added: onl
 - [ ] Register the MCP endpoint `https://productpulse.crassdart.workers.dev/mcp` in ChatGPT.
 - [x] Registered as a custom connector in Claude and verified with live tool calls.
 - [x] Claude plugin (`plugin/`) passes validation; license, icon and privacy policy added.
-- [ ] Submit the plugin to the Claude plugin directory (owner, in the developer portal).
+- [x] Plugin submitted to the Claude plugin directory on 6 December 2026 (plugin path `plugin`, tracking `main`, auto-publish off). Status: waiting for the security scan, then review. After publication, connect the Claude GitHub App on the plugin page so pushes are picked up in minutes.
 - [ ] Confirm the GitHub Actions ingestion schedule fires on its own (off-peak cron).
 - [ ] Add further MENA and product-management source adapters.
 - [x] AI enrichment enabled on Cloudflare Workers AI free allocation (Gemma 4), running from the Worker cron. Verify the first live enriched articles.
