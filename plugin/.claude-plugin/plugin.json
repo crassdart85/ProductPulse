@@ -1,5 +1,6 @@
 {
   "name": "productpulse",
+  "displayName": "ProductPulse",
   "version": "0.3.0",
   "description": "Bilingual (English/Arabic) AI, technology, product-management and Egypt/MENA startup intelligence: latest news, search, daily briefings, trending topics and product opportunities.",
   "author": {
@@ -11,6 +12,8 @@
   "license": "MIT",
   "icon": "./.claude-plugin/icon.png",
   "privacyPolicyUrl": "https://productpulse.crassdart.workers.dev/privacy",
+  "supportUrl": "https://github.com/crassdart85/ProductPulse/issues",
+  "documentationUrl": "https://github.com/crassdart85/ProductPulse/blob/main/plugin/README.md",
   "keywords": [
     "product-management",
     "ai-news",
