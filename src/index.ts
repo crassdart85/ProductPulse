@@ -20,6 +20,58 @@ app.get("/", (_req, res) => res.json({
   mcp: "/mcp"
 }));
 
+app.get("/dashboard", (_req, res) => {
+  res.type("html").send(dashboardHtml);
+});
+
+app.get("/api/dashboard", async (req, res, next) => {
+  try {
+    const regionValue = typeof req.query.region === "string" ? req.query.region : undefined;
+    const region = regionValue && ["global", "mena", "egypt"].includes(regionValue) ? regionValue : undefined;
+    const query = typeof req.query.query === "string" ? req.query.query.slice(0, 160) : undefined;
+    const limitValue = Number(req.query.limit || 20);
+    const limit = Number.isFinite(limitValue) ? Math.max(1, Math.min(100, Math.floor(limitValue))) : 20;
+    const articles = await getArticles({ region, query, limit });
+    const topicCounts = new Map<string, number>();
+    for (const article of articles) {
+      for (const tag of article.tags ?? []) topicCounts.set(tag, (topicCounts.get(tag) ?? 0) + 1);
+    }
+    const topics = [...topicCounts.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 8)
+      .map(([topic, mentions]) => ({ topic, mentions }));
+    res.json({ articles, topics, count: articles.length, generatedAt: new Date().toISOString() });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.get("/api/briefing", async (req, res, next) => {
+  try {
+    const language = req.query.language === "ar" ? "ar" : "en";
+    const limitValue = Number(req.query.limit || 8);
+    const limit = Number.isFinite(limitValue) ? Math.max(3, Math.min(20, Math.floor(limitValue))) : 8;
+    const articles = await getArticles({ limit });
+    const briefing = articles.length
+      ? articles.map((article, index) => {
+          const summary = language === "ar" ? article.summary_ar : article.summary_en;
+          const why = language === "ar" ? article.why_it_matters_ar : article.why_it_matters_en;
+          const opportunity = language === "ar" ? article.product_opportunity_ar : article.product_opportunity_en;
+          return [
+            `${index + 1}. ${article.title}`,
+            summary || article.description,
+            `${language === "ar" ? "الأهمية" : "Why it matters"}: ${why || (language === "ar" ? "لا يتوفر تحليل بعد." : "Analysis not available yet.")}`,
+            opportunity ? `${language === "ar" ? "فرصة منتج" : "Product opportunity"}: ${opportunity}` : "",
+            article.url
+          ].filter(Boolean).join("\\n");
+        }).join("\\n\\n")
+      : (language === "ar" ? "لا توجد مقالات مفهرسة بعد." : "No articles indexed yet.");
+    res.json({ language, count: articles.length, briefing });
+  } catch (error) {
+    next(error);
+  }
+});
+
 const handler = createMcpHandler(() => {
   const server = new McpServer(
     { name: "productpulse", version: "0.2.0" },
@@ -76,7 +128,7 @@ const handler = createMcpHandler(() => {
           type: "text",
           text: articles.length
             ? "ProductPulse loaded " + articles.length + " indexed articles and " + topics.length + " trending topics."
-            : "ProductPulse is ready. No articles are indexed yet; configure Supabase and run ingestion."
+            : "ProductPulse is ready. No articles are indexed yet; set DATABASE_URL and run ingestion."
         }],
         structuredContent: {
           articles,
@@ -115,7 +167,7 @@ const handler = createMcpHandler(() => {
           type: "text",
           text: articles.length
             ? "Loaded " + articles.length + " ProductPulse articles."
-            : "No articles are indexed yet; configure Supabase and run ingestion."
+            : "No articles are indexed yet; set DATABASE_URL and run ingestion."
         }],
         structuredContent: {
           articles,
