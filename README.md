@@ -160,6 +160,10 @@ node scripts/smoke-test.mjs http://localhost:8787 --allow-empty
 
 Once deployed, register `https://<worker-url>/mcp` as the app's MCP server URL. The endpoint is read-only and unauthenticated; add authentication before exposing user-specific data.
 
+## Blog
+
+`/blog` serves an automatic daily briefing per day (`/blog/YYYY-MM-DD`), an RSS feed (`/blog/feed.xml`) and a weekly digest with a "Copy for Substack" button (`/blog/weekly`). Add `?lang=ar` for Arabic. Source: `src/blog.ts`.
+
 ## Claude plugin
 
 `plugin/` packages ProductPulse as a Claude plugin: it connects to the live MCP server and adds a `productpulse-briefing` skill. Validate it with `claude plugin validate plugin`. For the plugin directory, set the plugin path to `plugin`. The privacy policy is at `/privacy` (source: `web/privacy.html`).

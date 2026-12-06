@@ -4,6 +4,10 @@ import { buildBriefing, clampInt, latestRuns, recordRun, selectArticles, trendin
 import { createProductPulseServer, SERVER_VERSION } from "../src/mcp.js";
 import { enrichmentStatus, enrichPending, type AiRunner } from "../src/enrich.js";
 import { ingestSources } from "../src/feeds.js";
+import {
+  addDays, articlesForDay, articlesForWeek, generateRecentIntros, getIntro, isDay, listDays,
+  renderFeed, renderIndex, renderPost, renderWeekly, riyadhToday, type Lang
+} from "../src/blog.js";
 import { SOURCES } from "../src/sources.js";
 
 interface Env {
@@ -108,8 +112,18 @@ async function runEnrichment(env: Env): Promise<void> {
     try {
       const result = await enrichPending(client, ai, TABLE, batchSize);
       console.log("[ProductPulse enrich]", JSON.stringify(result));
+      let introFor: string | null = null;
+      let introError: string | undefined;
+      if (!result.stoppedEarly) {
+        try {
+          introFor = await generateRecentIntros(client, ai, TABLE);
+        } catch (error) {
+          introError = String(error instanceof Error ? error.message : error).slice(0, 200);
+        }
+      }
       await recordRun(client, "enrich", result.failed === 0 || result.enriched > 0, {
-        attempted: result.attempted, enriched: result.enriched, failed: result.failed, stoppedEarly: result.stoppedEarly
+        attempted: result.attempted, enriched: result.enriched, failed: result.failed, stoppedEarly: result.stoppedEarly,
+        ...(introFor ? { blogIntro: introFor } : {}), ...(introError ? { blogIntroError: introError } : {})
       });
     } catch (error) {
       await recordRun(client, "enrich", false, { error: String(error instanceof Error ? error.message : error).slice(0, 300) });
@@ -127,6 +141,51 @@ function sourcesForRun(scheduledTime: number) {
   if (active.length === 0) return [];
   const slot = Math.floor(scheduledTime / (15 * 60 * 1000));
   return [active[slot % active.length]!];
+}
+
+const html = (body: string, maxAge = 300) =>
+  new Response(body, {
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": `public, max-age=${maxAge}`,
+      "x-content-type-options": "nosniff"
+    }
+  });
+
+/** /blog, /blog/YYYY-MM-DD, /blog/weekly, /blog/feed.xml — `?lang=ar` for Arabic. */
+async function blog(request: Request, env: Env): Promise<Response | null> {
+  const url = new URL(request.url);
+  const path = url.pathname.replace(/\/+$/, "") || "/";
+  const lang: Lang = url.searchParams.get("lang") === "ar" ? "ar" : "en";
+  if (path === "/blog") {
+    return html(renderIndex(await withDatabase(env, (c) => listDays(c, TABLE)), lang));
+  }
+  if (path === "/blog/weekly") {
+    const end = riyadhToday();
+    return html(renderWeekly(end, await withDatabase(env, (c) => articlesForWeek(c, TABLE, end)), lang));
+  }
+  if (path === "/blog/feed.xml") {
+    const xml = await withDatabase(env, async (c) => {
+      const today = riyadhToday();
+      // Completed days only: feed readers fetch each item once, so it must not change afterwards.
+      const days = (await listDays(c, TABLE, 15)).map((d) => d.day).filter((d) => d < today).slice(0, 14);
+      const posts = [];
+      for (const day of days) posts.push({ day, articles: await articlesForDay(c, TABLE, day), intro: await getIntro(c, day) });
+      return renderFeed(posts, lang);
+    });
+    return new Response(xml, { headers: { "content-type": "application/rss+xml; charset=utf-8", "cache-control": "public, max-age=900" } });
+  }
+  const match = path.match(/^\/blog\/(\d{4}-\d{2}-\d{2})$/);
+  if (match && isDay(match[1]!)) {
+    const day = match[1]!;
+    const { articles, intro } = await withDatabase(env, async (c) => ({
+      articles: await articlesForDay(c, TABLE, day),
+      intro: await getIntro(c, day)
+    }));
+    if (!articles.length && day < addDays(riyadhToday(), -1)) return null;
+    return html(renderPost(day, articles, intro, lang), day < riyadhToday() ? 3600 : 300);
+  }
+  return null;
 }
 
 /** Cron: collect new articles from one enabled RSS/Atom source into Neon. */
@@ -183,6 +242,11 @@ export default {
           ...(await enrichmentStatus(client, TABLE)),
           lastRuns: await latestRuns(client)
         })));
+      }
+      if (url.pathname === "/blog" || url.pathname.startsWith("/blog/")) {
+        const response = await blog(request, env);
+        if (response) return response;
+        return new Response("Not found", { status: 404, headers: { "content-type": "text/plain; charset=utf-8" } });
       }
       if (url.pathname === "/dashboard" || url.pathname === "/") {
         return env.ASSETS.fetch(new Request(new URL("/index.html", request.url), request));

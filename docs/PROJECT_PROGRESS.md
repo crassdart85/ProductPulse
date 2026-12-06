@@ -289,6 +289,18 @@ The `*/15` GitHub Actions schedule never fired after the workflow was added: onl
 - `.github/workflows/ingest.yml` is now manual-only, kept for backfills and the optional OpenAI path.
 - `/api/enrichment` also reports `last_article_added_at` and `lastRuns`, the latest run of each scheduled job (ingest/enrich) with its result. Runs are recorded in a small `pipeline_runs` table (created automatically, 7 days of history), so the schedule can be verified even when no new articles arrive.
 
+## 9e. Blog (6 December 2026)
+
+An automatic, bilingual blog served by the Worker (`src/blog.ts`). It is free and reuses the existing analysis.
+
+- `/blog` lists the daily briefings (last 30 days). Add `?lang=ar` for Arabic on any blog URL.
+- `/blog/YYYY-MM-DD` is one post per day (Riyadh time): an AI editor's intro plus a "PM takeaway of the day", then top stories (enriched, by importance/relevance) and the rest. Articles still waiting for analysis are marked "analysis pending". Arabic pages never show English analysis under Arabic labels.
+- `/blog/feed.xml` (and `?lang=ar`) is an RSS 2.0 feed of completed days only (the last 14), with full post HTML, so students can follow it in any reader or by RSS-to-email.
+- `/blog/weekly` is a weekly digest of the 8 most important enriched stories of the last 7 days, with a **Copy for Substack** button (copies rich HTML that pastes into the Substack editor with formatting and links).
+- Editor's intros are stored in `blog_days` (created automatically). The enrichment cron writes at most one per run for the last 3 completed days: yesterday's waits until its articles are analysed, or until noon Riyadh time.
+- Pages are cached (5 min for today, 1 h for past days) to stay well within free limits. All article text is HTML-escaped (verified with injected markup) and links are restricted to http(s).
+- Checked locally with Playwright screenshots (desktop English, mobile Arabic RTL, weekly page); the feed validates as XML.
+
 ## 10. Current status — completed vs pending
 
 ### Completed
