@@ -89,6 +89,45 @@ const handler = createMcpHandler(() => {
   );
 
   server.registerTool(
+    "get_dashboard_data",
+    {
+      title: "Refresh ProductPulse data",
+      description: "Fetch the latest dashboard data without re-opening the widget. Used by the dashboard for refresh and region changes.",
+      inputSchema: z.object({
+        region: z.enum(["global", "mena", "egypt"]).optional(),
+        limit: z.number().int().min(5).max(30).default(20)
+      }),
+      annotations: { readOnlyHint: true, openWorldHint: false }
+    },
+    async ({ region, limit }) => {
+      const articles = await getArticles({ region, limit });
+      const topicCounts = new Map<string, number>();
+      for (const article of articles) {
+        for (const tag of article.tags ?? []) topicCounts.set(tag, (topicCounts.get(tag) ?? 0) + 1);
+      }
+      const topics = [...topicCounts.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 8)
+        .map(([topic, mentions]) => ({ topic, mentions }));
+      return {
+        content: [{
+          type: "text",
+          text: articles.length
+            ? "Loaded " + articles.length + " ProductPulse articles."
+            : "No articles are indexed yet; configure Supabase and run ingestion."
+        }],
+        structuredContent: {
+          articles,
+          topics,
+          sources: SOURCES,
+          count: articles.length,
+          generatedAt: new Date().toISOString()
+        }
+      };
+    }
+  );
+
+  server.registerTool(
     "get_latest_news",
     {
       title: "Latest ProductPulse intelligence",
