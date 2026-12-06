@@ -249,6 +249,21 @@ The Node/Express server was re-tested the same way after the refactor. This is a
 - `.github/workflows/deploy-worker.yml` — on push to `main` (Worker-related paths) or manual dispatch: typecheck, inject the Hyperdrive ID, `wrangler deploy`, then run the smoke test against the deployed URL. If the Cloudflare secrets/variables are not set yet, it skips with a notice instead of failing.
 - `scripts/smoke-test.mjs` — reusable smoke test (health, Neon-backed API, Arabic briefing, dashboard HTML, MCP initialize/tools/call/resource). Can also be run by hand: `node scripts/smoke-test.mjs https://<worker-url>`.
 
+## 9b. AI enrichment on Workers AI (6 December 2026)
+
+Live testing through the Claude connector showed three gaps, all caused by AI enrichment never having run: Arabic briefings contained English article text, "why it matters" / "product opportunity" were empty, and trending topics returned nothing because no article had tags.
+
+Fix:
+
+- **Engine:** Cloudflare Workers AI, model `@cf/google/gemma-4-26b-a4b-it` (strong multilingual/Arabic support, among the lowest neuron rates). It uses the account's free allocation of 10,000 neurons/day. On Workers Free this cannot be exceeded: further calls fail until 00:00 UTC, with no charge. No API key is stored anywhere. Estimated cost is about 30 neurons per article, so roughly 300+ articles/day.
+- **Where it runs:** the Worker's cron trigger (`*/15 * * * *`) via `scheduled()` in `worker/index.ts`. Each run enriches up to `ENRICH_BATCH_SIZE` (6) un-enriched articles, newest first, through Hyperdrive.
+- **What it fills:** `summary_en`, `summary_ar`, `why_it_matters_en/ar`, `product_opportunity_en/ar`, `category`, `relevance_score`, `importance`, `tags`.
+- **Bookkeeping:** new columns `enriched_at`, `enrich_attempts`, `enrich_model`. The Worker adds them automatically (`ADD COLUMN IF NOT EXISTS`), so no manual SQL is needed. An article is retried up to 3 times. When the daily allocation runs out, the batch stops without consuming attempts.
+- **Free tags at ingestion:** `src/ingest.ts` now stores publisher RSS categories as normalized tags and detects language from the title. Trending topics therefore work even before AI runs.
+- The ingestion job no longer writes the "AI enrichment is not configured" placeholder, and existing placeholders are cleared.
+- The OpenAI path in `src/ingest.ts` still works if `OPENAI_API_KEY` is set, but it is no longer needed and stays off under the cost policy.
+- Verified locally with a mocked AI binding against PostgreSQL (`scripts/test-enrich.ts`): fields written, tags normalized, quota exhaustion handled.
+
 ## 10. Current status — completed vs pending
 
 ### Completed
@@ -285,7 +300,7 @@ The Node/Express server was re-tested the same way after the refactor. This is a
 - [ ] Confirm the `/mcp` route stays within the Workers Free 10 ms CPU limit under real traffic (watch Cloudflare's Worker metrics for CPU-limit errors).
 - [ ] Register the MCP endpoint `https://productpulse.crassdart.workers.dev/mcp` in ChatGPT.
 - [ ] Add further MENA and product-management source adapters.
-- [ ] Decide whether/when to enable AI enrichment.
+- [x] AI enrichment enabled on Cloudflare Workers AI free allocation (Gemma 4), running from the Worker cron. Verify the first live enriched articles.
 
 ## 11. Cost-control policy
 

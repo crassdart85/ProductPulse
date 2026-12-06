@@ -2,10 +2,17 @@ import { Client } from "pg";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { buildBriefing, clampInt, selectArticles, trendingTopics, type ArticleQuery } from "../src/articles.js";
 import { createProductPulseServer, SERVER_VERSION } from "../src/mcp.js";
+import { enrichPending, type AiRunner } from "../src/enrich.js";
 
 interface Env {
   HYPERDRIVE?: { connectionString: string };
   ASSETS: { fetch(request: Request): Promise<Response> };
+  AI?: AiRunner;
+  ENRICH_BATCH_SIZE?: string;
+}
+
+interface ScheduledContext {
+  waitUntil(promise: Promise<unknown>): void;
 }
 
 const TABLE = "articles";
@@ -83,7 +90,23 @@ async function mcp(request: Request, env: Env): Promise<Response> {
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
+/** Cron: fill Arabic summaries, analysis and tags for articles the ingestion job stored. */
+async function runEnrichment(env: Env): Promise<void> {
+  if (!env.AI) {
+    console.warn("[ProductPulse enrich] Workers AI binding missing; skipping");
+    return;
+  }
+  const ai = env.AI;
+  const batchSize = Math.max(1, Math.min(10, Number(env.ENRICH_BATCH_SIZE) || 6));
+  const result = await withDatabase(env, (client) => enrichPending(client, ai, TABLE, batchSize));
+  console.log("[ProductPulse enrich]", JSON.stringify(result));
+}
+
 export default {
+  async scheduled(_controller: unknown, env: Env, ctx: ScheduledContext): Promise<void> {
+    ctx.waitUntil(runEnrichment(env));
+  },
+
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     try {
@@ -99,6 +122,7 @@ export default {
           version: SERVER_VERSION,
           runtime: "cloudflare-workers",
           database: env.HYPERDRIVE?.connectionString ? "hyperdrive-bound" : "not-configured",
+          enrichment: env.AI ? "workers-ai" : "not-configured",
           mcp: "/mcp"
         });
       }

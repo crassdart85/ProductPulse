@@ -115,6 +115,10 @@ The Worker entry point is `worker/index.ts`. It serves the bundled dashboard as 
 
 Cloudflare Workers Free currently includes 100,000 requests/day and 10 ms CPU time per request. Hyperdrive Free currently includes 100,000 database queries/day; when free limits are exceeded, further operations fail until reset rather than automatically upgrading the account. These limits and plan terms can change. See the [Workers limits](https://developers.cloudflare.com/workers/platform/limits/) and [Hyperdrive pricing](https://developers.cloudflare.com/hyperdrive/platform/pricing/) documentation.
 
+### AI enrichment (Workers AI, free allocation)
+
+A cron trigger (every 15 minutes) runs `scheduled()` in `worker/index.ts`. It takes up to 6 articles that have not been enriched yet and asks Workers AI (`@cf/google/gemma-4-26b-a4b-it`) for English/Arabic summaries, "why it matters", product opportunity, category, importance, relevance and tags. This uses the free 10,000 neurons/day allocation, needs no API key, and on Workers Free can't incur charges. Calls simply fail until the daily reset. Logs are under the Worker's **Observability** tab (search `ProductPulse enrich`).
+
 ### 1. Create the Neon Hyperdrive connection
 
 1. In Cloudflare, open **Hyperdrive** and select **Create Configuration**.

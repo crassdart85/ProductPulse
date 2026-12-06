@@ -18,7 +18,11 @@ create table if not exists public.articles (
   relevance_score integer not null default 0 check (relevance_score between 0 and 100),
   importance text not null default 'medium' check (importance in ('low', 'medium', 'high')),
   tags text[] not null default '{}',
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  -- AI enrichment bookkeeping (the Worker also adds these automatically if missing)
+  enriched_at timestamptz,
+  enrich_attempts integer not null default 0,
+  enrich_model text
 );
 
 create index if not exists articles_published_at_idx on public.articles (published_at desc);

@@ -20,6 +20,7 @@ export interface Article {
   importance: "low" | "medium" | "high";
   tags: string[];
   created_at?: string;
+  enriched_at?: string | null;
 }
 
 export interface SourceDefinition {

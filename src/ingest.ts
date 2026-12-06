@@ -5,6 +5,7 @@ import { SOURCES } from "./sources.js";
 import { saveArticles } from "./store.js";
 import type { Article } from "./types.js";
 import * as z from "zod/v4";
+import { normalizeTags } from "./enrich.js";
 
 const parser = new Parser({
   timeout: 15000,
@@ -41,7 +42,8 @@ async function enrich(
     return {
       summary_en: description.slice(0, 500),
       summary_ar: "",
-      why_it_matters_en: "AI enrichment is not configured. Add OPENAI_API_KEY to generate analysis.",
+      // Left empty on purpose: the Cloudflare Worker's Workers AI cron fills these in.
+      why_it_matters_en: "",
       why_it_matters_ar: "",
       product_opportunity_en: "",
       product_opportunity_ar: "",
@@ -76,7 +78,7 @@ async function enrich(
     return {
       summary_en: description.slice(0, 500),
       summary_ar: "",
-      why_it_matters_en: "AI analysis unavailable for this article.",
+      why_it_matters_en: "",
       why_it_matters_ar: "",
       product_opportunity_en: "",
       product_opportunity_ar: "",
@@ -118,6 +120,9 @@ async function main() {
           .trim()
           .slice(0, 5000);
         const analysis = await enrich(title, description, source.name, source.category);
+        // Publisher categories give free, deterministic tags (AI tags are merged in later).
+        const feedTags = normalizeTags((item as { categories?: unknown[] }).categories ?? []);
+        const language = /[\u0600-\u06FF]/.test(title) ? "ar" : /[A-Za-z]/.test(title) ? "en" : "unknown";
 
         collected.push({
           title,
@@ -125,7 +130,7 @@ async function main() {
           source_name: source.name,
           published_at: item.isoDate || item.pubDate || null,
           description,
-          language: "unknown",
+          language,
           category: analysis.category || source.category,
           region: source.region,
           summary_en: analysis.summary_en || description.slice(0, 500),
@@ -136,7 +141,7 @@ async function main() {
           product_opportunity_ar: analysis.product_opportunity_ar || "",
           relevance_score: Math.max(0, Math.min(100, Number(analysis.relevance_score || 0))),
           importance: analysis.importance || "medium",
-          tags: Array.isArray(analysis.tags) ? analysis.tags.slice(0, 12) : []
+          tags: normalizeTags(Array.isArray(analysis.tags) ? analysis.tags : [], feedTags)
         });
       }
       console.log(`Read ${feed.items?.length ?? 0} items from ${source.name}`);
