@@ -1,0 +1,18 @@
+{
+  "name": "productpulse",
+  "version": "0.3.0",
+  "description": "Bilingual (English/Arabic) AI, technology, product-management and Egypt/MENA startup intelligence: latest news, search, daily briefings, trending topics and product opportunities.",
+  "author": {
+    "name": "Moatasem Morsy",
+    "url": "https://github.com/crassdart85"
+  },
+  "homepage": "https://productpulse.crassdart.workers.dev",
+  "repository": "https://github.com/crassdart85/ProductPulse",
+  "keywords": ["product-management", "ai-news", "mena", "egypt", "arabic", "startups", "briefing"],
+  "mcpServers": {
+    "productpulse": {
+      "type": "http",
+      "url": "https://productpulse.crassdart.workers.dev/mcp"
+    }
+  }
+}

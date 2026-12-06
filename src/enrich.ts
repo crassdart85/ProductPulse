@@ -64,13 +64,45 @@ export function normalizeTags(...lists: (readonly unknown[] | undefined)[]): str
   return out.slice(0, 10);
 }
 
-/** Pulls the model's text out of either the OpenAI-style or legacy Workers AI response shape. */
-export function responseText(result: unknown): string {
-  const r = result as { choices?: { message?: { content?: unknown } }[]; response?: unknown } | null;
-  const content = r?.choices?.[0]?.message?.content ?? r?.response;
-  if (typeof content === "string") return content;
-  if (content && typeof content === "object") return JSON.stringify(content);
+type ChatResult = {
+  choices?: {
+    finish_reason?: string;
+    message?: { content?: unknown; reasoning_content?: unknown; reasoning?: unknown };
+  }[];
+  response?: unknown;
+} | null;
+
+function asText(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (Array.isArray(value)) {
+    // Content-part arrays: [{ type: "text", text: "..." }, ...]
+    return value.map((part) => (typeof part === "string" ? part : (part as { text?: unknown })?.text ?? "")).join("");
+  }
+  if (value && typeof value === "object") return JSON.stringify(value);
   return "";
+}
+
+/**
+ * Pulls the model's text out of the OpenAI-style or legacy Workers AI response shape.
+ * Reasoning models can leave `content` empty and put everything in a reasoning field,
+ * so that is used as a fallback (extractJson then finds the object inside it).
+ */
+export function responseText(result: unknown): string {
+  const r = result as ChatResult;
+  const message = r?.choices?.[0]?.message;
+  const content = asText(message?.content ?? r?.response);
+  if (content.includes("{")) return content;
+  const reasoning = asText(message?.reasoning_content ?? message?.reasoning);
+  return reasoning.includes("{") ? reasoning : content;
+}
+
+/** Short, non-content description of a model reply, stored with failures for diagnosis. */
+export function describeResult(result: unknown): string {
+  const r = result as ChatResult;
+  const choice = r?.choices?.[0];
+  const message = choice?.message;
+  return `finish=${choice?.finish_reason ?? "?"} content=${asText(message?.content ?? r?.response).length}ch` +
+    ` reasoning=${asText(message?.reasoning_content ?? message?.reasoning).length}ch`;
 }
 
 /** Finds the JSON object in model output (tolerates code fences, reasoning text, trailing chatter). */
@@ -86,7 +118,7 @@ export async function enrichOne(
   ai: AiRunner,
   article: { title: string; description: string; source_name: string }
 ): Promise<Enrichment> {
-  const result = await ai.run(ENRICH_MODEL, {
+  const input = {
     messages: [
       { role: "system", content: SYSTEM_PROMPT },
       {
@@ -99,9 +131,25 @@ export async function enrichOne(
       }
     ],
     temperature: 0.2,
-    max_completion_tokens: 1500
-  });
-  const parsed = EnrichmentSchema.parse(extractJson(responseText(result)));
+    // Headroom for a reasoning model: thinking tokens count against this limit.
+    max_completion_tokens: 3000
+  };
+  let result: unknown;
+  try {
+    result = await ai.run(ENRICH_MODEL, { ...input, response_format: { type: "json_object" } });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (isCapacityError(message)) throw error;
+    // The model may not accept response_format; fall back to prompt-only JSON.
+    result = await ai.run(ENRICH_MODEL, input);
+  }
+  let json: unknown;
+  try {
+    json = extractJson(responseText(result));
+  } catch (error) {
+    throw new Error(`${error instanceof Error ? error.message : error} (${describeResult(result)})`);
+  }
+  const parsed = EnrichmentSchema.parse(json);
   if (!parsed.summary_ar || !parsed.why_it_matters_en) {
     throw new Error("Model output missing required fields");
   }
