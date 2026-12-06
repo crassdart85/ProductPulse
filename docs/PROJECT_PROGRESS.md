@@ -2,7 +2,7 @@
 
 **Repository:** [crassdart85/ProductPulse](https://github.com/crassdart85/ProductPulse)  
 **Document date:** 6 December 2026  
-**Project status:** Core RSS ingestion is operational; Neon database is populated; standalone Cloudflare Workers dashboard adapter is implemented and CI-verified; Cloudflare/Neon Hyperdrive connection and public deployment remain pending.
+**Project status:** Core RSS ingestion is operational; Neon database is populated; the Cloudflare Worker now serves the dashboard, read-only API **and a Workers-native MCP endpoint** (verified locally end-to-end); an automated deploy + smoke-test workflow is in place. Remaining work is owner-side Cloudflare setup (Hyperdrive, API token), the first live deployment, and ChatGPT registration.
 
 ---
 
@@ -43,9 +43,9 @@ The implementation has been built around the following components:
 The application has two runtime concerns:
 
 1. The existing Node/Express MCP server, which provides MCP tools and the ChatGPT-oriented app resource.
-2. The new Cloudflare Worker entry point, which serves the standalone browser dashboard and read-only API.
+2. The Cloudflare Worker entry point, which serves the standalone browser dashboard, the read-only API, and the same MCP tools at `/mcp`.
 
-The Worker adapter does **not** yet replace or port the full Express MCP server. A Workers-native MCP endpoint still needs to be implemented if the ChatGPT app itself is to be hosted directly on the Worker.
+Both runtimes now build their MCP server from one shared, runtime-neutral module (`src/mcp.ts`) and share the article query and briefing logic (`src/articles.ts`). Tool definitions therefore cannot drift between Node and Workers. The Worker is the intended public host for the ChatGPT app; the Node/Express server remains available for local development and container hosting.
 
 ## 3. Source coverage
 
@@ -169,7 +169,7 @@ Cloudflare Workers Free was selected as the next hosting target, subject to chec
 
 The following files were added or updated:
 
-- `worker/index.js` — Cloudflare Worker entry point for health, dashboard API, briefing API, and static dashboard assets.
+- `worker/index.ts` — Cloudflare Worker entry point for health, dashboard API, briefing API, MCP endpoint, and static dashboard assets (originally `worker/index.js`; converted to TypeScript when the MCP endpoint was added).
 - `scripts/build-worker.mjs` — combines the dashboard HTML template with the bundled dashboard JavaScript and writes the result to `worker/public/index.html`.
 - `wrangler.jsonc` — Wrangler configuration for the Worker, static assets, and Hyperdrive binding.
 - `package.json` — adds Wrangler and scripts for building/deploying the Worker dashboard.
@@ -184,6 +184,7 @@ The Worker adapter currently defines:
 - `/api/dashboard` — read-only article and topic data from Neon.
 - `/api/briefing` — a text briefing from stored article fields.
 - `/` and `/dashboard` — serve the static dashboard asset.
+- `/mcp` — Workers-native MCP endpoint (Streamable HTTP, stateless) exposing the same seven tools and the dashboard app resource as the Node server. CORS is enabled for this route so browser-based MCP clients and inspectors can connect.
 
 ### Database connection design
 
@@ -212,7 +213,9 @@ The GitHub Actions CI workflow has been extended to run:
 1. `npm install`
 2. `npm run typecheck`
 3. `npm run build`
-4. `npm run build:worker-assets`
+4. `npm run build:worker-assets` (since the MCP endpoint work: `npm run check:worker`, which builds the assets and runs `wrangler deploy --dry-run` to prove the Worker bundles)
+
+`npm run typecheck` now also type-checks the Worker (`tsconfig.worker.json`).
 
 The latest recorded run for the Cloudflare dashboard asset build completed successfully:
 
@@ -222,6 +225,29 @@ The latest recorded run for the Cloudflare dashboard asset build completed succe
 - **Verified steps:** npm install, TypeScript typecheck, application build, and Worker dashboard asset build.
 
 This is a build/CI verification. It is **not** proof that the Worker has been deployed or that the Cloudflare-to-Neon Hyperdrive connection has been tested in production.
+
+## 9a. Worker MCP endpoint and deploy pipeline (6 December 2026)
+
+### Workers-native MCP endpoint
+
+- `src/mcp.ts` — runtime-neutral MCP server factory (`createProductPulseServer`) with all seven tools: `open_productpulse_dashboard`, `get_dashboard_data`, `get_latest_news`, `search_intelligence`, `get_daily_briefing`, `get_trending_topics`, `list_sources`, plus the `ui://productpulse/dashboard-v1.html` app resource.
+- `src/articles.ts` — shared, validated article query (`selectArticles`), trending-topic counting, and bilingual briefing builder.
+- The Worker builds a fresh MCP handler per request and opens one short-lived PostgreSQL connection per tool call through Hyperdrive.
+- Side fix: the Express `/api/briefing` route previously emitted literal `\n` sequences instead of line breaks; it now uses the shared briefing builder.
+
+### Local end-to-end verification
+
+The Worker was run with `wrangler dev` against a local PostgreSQL 16 database loaded with `database/schema.sql` and two test articles (Hyperdrive in local mode). All checks passed:
+
+- `/health`, `/api/dashboard` (including region filter), `/api/briefing` in Arabic, and `/` (dashboard HTML).
+- MCP `initialize`, `tools/list` (7 tools), `tools/call` for `search_intelligence`, `get_latest_news`, and `get_daily_briefing` (Arabic), `resources/read` for the dashboard resource, and the CORS preflight.
+
+The Node/Express server was re-tested the same way after the refactor. This is a local verification; it is **not** a production deployment and did not touch the Neon database.
+
+### Automated deploy and smoke test
+
+- `.github/workflows/deploy-worker.yml` — on push to `main` (Worker-related paths) or manual dispatch: typecheck, inject the Hyperdrive ID, `wrangler deploy`, then run the smoke test against the deployed URL. If the Cloudflare secrets/variables are not set yet, it skips with a notice instead of failing.
+- `scripts/smoke-test.mjs` — reusable smoke test (health, Neon-backed API, Arabic briefing, dashboard HTML, MCP initialize/tools/call/resource). Can also be run by hand: `node scripts/smoke-test.mjs https://<worker-url>`.
 
 ## 10. Current status — completed vs pending
 
@@ -242,19 +268,22 @@ This is a build/CI verification. It is **not** proof that the Worker has been de
 - [x] Cloudflare Worker dashboard adapter added.
 - [x] Worker asset build added to CI.
 - [x] Latest recorded CI run for the Worker asset build passed.
+- [x] Workers-native MCP endpoint implemented (`/mcp`), sharing tool code with the Node server.
+- [x] Worker (dashboard, API, MCP) verified end-to-end locally against PostgreSQL via `wrangler dev`.
+- [x] Deploy + smoke-test GitHub Actions workflow added.
+- [x] CI extended with Worker typecheck and `wrangler deploy --dry-run`.
 
 ### Pending
 
-- [ ] Create the Cloudflare Hyperdrive configuration for Neon.
-- [ ] Replace the Hyperdrive ID placeholder in `wrangler.jsonc`.
-- [ ] Confirm the Cloudflare account is using the Free plan and that no paid services/add-ons are enabled.
-- [ ] Deploy the Worker.
-- [ ] Test `/health` on the deployed Worker.
-- [ ] Test `/api/dashboard` and confirm articles are returned from Neon.
+- [x] Cloudflare Hyperdrive configuration for Neon created (ID `f859bb1faffa49708c15011325dd4864`, direct Neon connection string, caching on) and set in `wrangler.jsonc`.
+- [ ] Connect the repository to the `productpulse` Worker with Cloudflare Workers Builds (chosen instead of an API token + GitHub Actions secrets).
+- [ ] **Owner:** Confirm the Cloudflare account is using the Free plan and that no paid services/add-ons are enabled.
+- [ ] First live deployment via Workers Builds.
+- [ ] Smoke test passes against the deployed Worker (`/health`, `/api/dashboard` from Neon, `/mcp`).
 - [ ] Test the public dashboard in English and Arabic.
 - [ ] Verify mobile layout, filters, search, and briefing behavior against live data.
-- [ ] Add a Workers-native MCP endpoint if the ChatGPT app itself is to connect to the Worker.
-- [ ] Register/configure the public HTTPS MCP endpoint in ChatGPT once available.
+- [ ] Confirm the `/mcp` route stays within the Workers Free 10 ms CPU limit under real traffic (watch Cloudflare's Worker metrics for CPU-limit errors).
+- [ ] Register/configure the public HTTPS MCP endpoint (`https://<worker-url>/mcp`) in ChatGPT.
 - [ ] Add further MENA and product-management source adapters.
 - [ ] Decide whether/when to enable AI enrichment.
 
@@ -277,15 +306,14 @@ OpenAI API usage is billed separately from a ChatGPT subscription. AI enrichment
 
 ## 12. Recommended next steps
 
-The next implementation sequence is:
+1. ~~Create Hyperdrive~~ (done 6 December 2026).
+2. **Connect the repo:** Cloudflare → Workers & Pages → Create → Import a repository → `crassdart85/ProductPulse`, branch `main`. Build command `npm run build:worker-assets`, deploy command `npx wrangler deploy`. GitHub asks the owner to authorize the Cloudflare app.
+3. **Smoke-test:** `node scripts/smoke-test.mjs https://<worker-url>`.
+4. **Validate the product experience:** Open the dashboard; check Arabic/English switching, search, region filters, briefing, and mobile layout.
+5. **Connect ChatGPT:** Register `https://<worker-url>/mcp` as the app's MCP endpoint and test the tools and dashboard widget in ChatGPT.
+6. **Expand sources and intelligence:** Add more source adapters, then decide on controlled AI enrichment.
 
-1. **Create Hyperdrive:** In Cloudflare, create a Hyperdrive configuration named `productpulse-neon` using the Neon direct connection string. Do not share the connection string in chat.
-2. **Set the binding ID:** Replace the placeholder ID in `wrangler.jsonc` with the Hyperdrive configuration ID.
-3. **Deploy:** Authenticate Wrangler and deploy the Worker from a local development environment.
-4. **Smoke-test:** Check `/health`, then `/api/dashboard`, then open the dashboard.
-5. **Validate the product experience:** Confirm the articles loaded, Arabic/English switching, search, region filters, and briefing.
-6. **Complete ChatGPT hosting:** Implement and verify a Workers-compatible MCP endpoint before claiming that the public ChatGPT app is live.
-7. **Expand sources and intelligence:** Add additional source adapters and only then consider controlled AI enrichment.
+Deployment method: Cloudflare Workers Builds (Git integration) was chosen over the GitHub Actions workflow because it needs no long-lived API token. The Actions workflow is kept as a manual-only alternative.
 
 ---
 
@@ -293,10 +321,11 @@ The next implementation sequence is:
 
 - The 15-minute schedule is near-real-time polling; it does not guarantee that every source publishes or updates within 15 minutes.
 - The first ingestion's 70 saved articles are a confirmed historical run result, not a guarantee of the current database row count.
-- The Cloudflare Worker adapter is a separate runtime target. The existing Express MCP server has not been fully ported to Workers.
+- The Worker and the Express server are separate runtimes that share the same MCP tool code. The Worker `/mcp` endpoint has been verified locally only until the first live deployment's smoke test passes.
+- The Worker `/mcp` endpoint has no authentication; it exposes only read-only, already-public article data. Add authentication before exposing anything user-specific (e.g. bookmarks).
 - The Worker requires a valid Hyperdrive binding before its database-backed API routes can work.
 - A successful GitHub build does not equal a successful Cloudflare deployment.
 - Additional sources listed as candidates are not necessarily active.
 - AI summaries, Arabic translations, relevance scoring, and product opportunity analysis should not be represented as AI-generated unless an enrichment process has actually run and populated those fields.
 
-**Current milestone:** ProductPulse has a working scheduled RSS-to-Neon ingestion pipeline and a CI-verified standalone dashboard Worker implementation. The next milestone is Cloudflare Hyperdrive configuration, deployment, and live smoke testing.
+**Current milestone:** ProductPulse has a working scheduled RSS-to-Neon ingestion pipeline and a locally verified Worker that serves the dashboard, API, and MCP endpoint, with an automated deploy + smoke-test pipeline. The next milestone is the owner-side Cloudflare setup, the first live deployment, and ChatGPT registration.

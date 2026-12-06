@@ -1,0 +1,116 @@
+import { Client } from "pg";
+import { createMcpHandler } from "@modelcontextprotocol/server";
+import { buildBriefing, clampInt, selectArticles, trendingTopics, type ArticleQuery } from "../src/articles.js";
+import { createProductPulseServer, SERVER_VERSION } from "../src/mcp.js";
+
+interface Env {
+  HYPERDRIVE?: { connectionString: string };
+  ASSETS: { fetch(request: Request): Promise<Response> };
+}
+
+const TABLE = "articles";
+
+const json = (data: unknown, status = 200, extraHeaders: Record<string, string> = {}) =>
+  new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+      ...extraHeaders
+    }
+  });
+
+const MCP_CORS: Record<string, string> = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-methods": "GET, POST, DELETE, OPTIONS",
+  "access-control-allow-headers": "content-type, accept, authorization, mcp-session-id, mcp-protocol-version, last-event-id",
+  "access-control-expose-headers": "mcp-session-id, mcp-protocol-version"
+};
+
+/** Opens one short-lived connection per call. Hyperdrive pools the real connections to Neon. */
+async function withDatabase<T>(env: Env, callback: (client: Client) => Promise<T>): Promise<T> {
+  if (!env.HYPERDRIVE?.connectionString) throw new Error("Hyperdrive is not configured");
+  const client = new Client({ connectionString: env.HYPERDRIVE.connectionString });
+  await client.connect();
+  try {
+    return await callback(client);
+  } finally {
+    await client.end();
+  }
+}
+
+const getArticles = (env: Env, options: ArticleQuery) =>
+  withDatabase(env, (client) => selectArticles(client, TABLE, options));
+
+async function dashboard(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const articles = await getArticles(env, {
+    region: url.searchParams.get("region") || undefined,
+    query: url.searchParams.get("query") || undefined,
+    limit: clampInt(url.searchParams.get("limit"), 1, 100, 20)
+  });
+  return json({ articles, topics: trendingTopics(articles), count: articles.length, generatedAt: new Date().toISOString() });
+}
+
+async function briefing(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const language = url.searchParams.get("language") === "ar" ? "ar" : "en";
+  const articles = await getArticles(env, { limit: clampInt(url.searchParams.get("limit"), 3, 20, 8) });
+  return json({ language, count: articles.length, briefing: buildBriefing(articles, language) });
+}
+
+async function dashboardHtml(request: Request, env: Env): Promise<string> {
+  const response = await env.ASSETS.fetch(new Request(new URL("/index.html", request.url)));
+  if (!response.ok) throw new Error(`Dashboard asset missing (${response.status})`);
+  return response.text();
+}
+
+async function mcp(request: Request, env: Env): Promise<Response> {
+  if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: MCP_CORS });
+  // Built per request: Workers must not keep request-scoped I/O objects across requests.
+  const handler = createMcpHandler(
+    () => createProductPulseServer({
+      getArticles: (options) => getArticles(env, options),
+      getDashboardHtml: () => dashboardHtml(request, env),
+      emptyHint: "the ingestion workflow has not populated the database yet."
+    }),
+    { onerror: (error) => console.error("[ProductPulse MCP]", error) }
+  );
+  const response = await handler.fetch(request);
+  const headers = new Headers(response.headers);
+  for (const [key, value] of Object.entries(MCP_CORS)) headers.set(key, value);
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+    try {
+      if (url.pathname === "/mcp") return await mcp(request, env);
+
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        return json({ error: "Method not allowed" }, 405);
+      }
+      if (url.pathname === "/health") {
+        return json({
+          name: "ProductPulse",
+          status: "ok",
+          version: SERVER_VERSION,
+          runtime: "cloudflare-workers",
+          database: env.HYPERDRIVE?.connectionString ? "hyperdrive-bound" : "not-configured",
+          mcp: "/mcp"
+        });
+      }
+      if (url.pathname === "/api/dashboard") return await dashboard(request, env);
+      if (url.pathname === "/api/briefing") return await briefing(request, env);
+      if (url.pathname === "/dashboard" || url.pathname === "/") {
+        return env.ASSETS.fetch(new Request(new URL("/index.html", request.url), request));
+      }
+      return env.ASSETS.fetch(request);
+    } catch (error) {
+      console.error("ProductPulse Worker error:", error);
+      return json({ error: "ProductPulse could not complete the request" }, 500);
+    }
+  }
+};

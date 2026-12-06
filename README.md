@@ -14,7 +14,7 @@ This repository contains the first backend milestone:
 - A bilingual, responsive MCP Apps dashboard with live tool-backed refresh, category/region filters, search, daily briefing, and trending topics.
 - GitHub Actions ingestion schedule (every 15 minutes) and manual workflow dispatch.
 
-**Not yet complete:** authenticated user bookmarks/preferences, production deployment, live database/AI credentials, and ChatGPT app registration. This is not a live news service until credentials are configured and ingestion has run successfully.
+**Not yet complete:** authenticated user bookmarks/preferences, the first live Cloudflare deployment, AI credentials, and ChatGPT app registration. This is not a live news service until credentials are configured and ingestion has run successfully.
 
 ## Architecture
 
@@ -28,7 +28,7 @@ GitHub Actions (15-minute schedule) ---> RSS parser ---> optional OpenAI enrichm
                                                   Neon PostgreSQL
                                                         |
                                                         v
-ChatGPT <---- HTTPS /mcp <---- ProductPulse MCP tools
+ChatGPT <---- HTTPS /mcp <---- ProductPulse MCP tools (Cloudflare Worker via Hyperdrive, or Node/Express)
 ~~~
 
 Ingestion is independent from ChatGPT. ChatGPT reads the shared indexed intelligence through MCP tools. Polling is near-real-time, not instantaneous; actual freshness depends on publisher feed updates and scheduler execution.
@@ -111,21 +111,50 @@ GitHub Actions schedules can be delayed during periods of high load. The cron in
 
 ## Cloudflare Workers deployment (free-tier target)
 
-The standalone browser dashboard has a Cloudflare Workers entry point in `worker/index.js`. It serves the bundled dashboard as static assets and exposes read-only `/api/dashboard` and `/api/briefing` routes. PostgreSQL access uses Cloudflare Hyperdrive with the existing Neon database. This is a dashboard deployment; the existing Express MCP server remains a separate runtime and still needs a Workers-native MCP adapter before ChatGPT can connect directly to this Worker.
-
-Build the dashboard assets with `npm run build:worker-assets`. To deploy from a local terminal, first create a Hyperdrive configuration for Neon, replace the placeholder ID in `wrangler.jsonc`, authenticate Wrangler with `npx wrangler login`, then run `npm run deploy:worker`.
+The Worker entry point is `worker/index.ts`. It serves the bundled dashboard as static assets, read-only `/api/dashboard` and `/api/briefing` routes, `/health`, and the MCP endpoint at `/mcp` (the same tools and dashboard app resource as the Node server, built from the shared `src/mcp.ts`). PostgreSQL access uses Cloudflare Hyperdrive with the existing Neon database.
 
 Cloudflare Workers Free currently includes 100,000 requests/day and 10 ms CPU time per request. Hyperdrive Free currently includes 100,000 database queries/day; when free limits are exceeded, further operations fail until reset rather than automatically upgrading the account. These limits and plan terms can change. See the [Workers limits](https://developers.cloudflare.com/workers/platform/limits/) and [Hyperdrive pricing](https://developers.cloudflare.com/hyperdrive/platform/pricing/) documentation.
 
-### Create the Neon Hyperdrive connection
+### 1. Create the Neon Hyperdrive connection
 
 1. In Cloudflare, open **Hyperdrive** and select **Create Configuration**.
 2. Name it `productpulse-neon`.
 3. Paste the Neon PostgreSQL connection string. Use the direct (non-pooled) Neon connection string because Hyperdrive provides its own connection pooling.
-4. Create the configuration and copy its ID into `wrangler.jsonc` in place of `REPLACE_WITH_CLOUDFLARE_HYPERDRIVE_ID`.
-5. Deploy the Worker. The dashboard will be available at `/` and `/dashboard`; `/health` checks the Worker and `/api/dashboard` reads articles from Neon.
+4. Create the configuration and copy its ID into `wrangler.jsonc`.
 
 A Worker binding is not a secret: it references the Hyperdrive configuration by ID. The database password remains stored by Hyperdrive and is not embedded in the repository or browser assets.
+
+### 2. Deploy with Cloudflare Workers Builds (in use)
+
+The Worker `productpulse` is connected to this repository through Cloudflare's Git integration (Workers & Pages → the Worker → Settings → Build). Every push to `main` builds and deploys automatically. No API token or GitHub secret is required.
+
+- Build command: `npm run build:worker-assets`
+- Deploy command: `npx wrangler deploy`
+- The Hyperdrive configuration ID is committed in `wrangler.jsonc`. It is a reference, not a secret.
+
+After a deploy, verify it with `node scripts/smoke-test.mjs https://<worker-url>`.
+
+### Alternative: GitHub Actions deploy
+
+`.github/workflows/deploy-worker.yml` can deploy instead (manual trigger only). It needs the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets and the `HYPERDRIVE_ID` variable. If you switch to it, disconnect Workers Builds to avoid double deploys.
+
+### Deploy from a local terminal (alternative)
+
+Run `npx wrangler login`, then `npm run deploy:worker` and `node scripts/smoke-test.mjs https://<worker-url>`.
+
+### Local Worker development
+
+~~~bash
+export CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE="postgresql://user:password@localhost:5432/db"
+npm run dev:worker
+node scripts/smoke-test.mjs http://localhost:8787 --allow-empty
+~~~
+
+`npm run check:worker` builds the assets and runs `wrangler deploy --dry-run` without credentials; CI runs it on every push and pull request.
+
+### Connect ChatGPT
+
+Once deployed, register `https://<worker-url>/mcp` as the app's MCP server URL. The endpoint is read-only and unauthenticated; add authentication before exposing user-specific data.
 
 ## Container deployment
 

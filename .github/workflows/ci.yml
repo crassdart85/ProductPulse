@@ -20,4 +20,6 @@ jobs:
       - run: npm install
       - run: npm run typecheck
       - run: npm run build
-      - run: npm run build:worker-assets
+      - run: npm run check:worker
+        env:
+          WRANGLER_SEND_METRICS: "false"

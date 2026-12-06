@@ -1,0 +1,101 @@
+name: Deploy Cloudflare Worker
+
+# OPTIONAL alternative deploy path. Production deploys use Cloudflare Workers Builds (Git integration),
+# which builds from this repo on every push to main and needs no API token.
+# Use this workflow only if you prefer GitHub Actions deploys; then disable Workers Builds to avoid double deploys.
+#
+# Deploys the dashboard + read-only API + /mcp endpoint to Cloudflare Workers, then smoke-tests it.
+#
+# One-time owner setup (Settings → Secrets and variables → Actions):
+#   Secret   CLOUDFLARE_API_TOKEN   API token with "Workers Scripts: Edit" (+ "Account Settings: Read")
+#   Secret   CLOUDFLARE_ACCOUNT_ID  Cloudflare account ID
+#   Variable HYPERDRIVE_ID          ID of the Hyperdrive config that points at Neon (not a secret)
+#   Variable WORKER_URL             optional; e.g. https://productpulse.<subdomain>.workers.dev
+#
+# Until those are set, the workflow skips deployment with a notice instead of failing.
+
+on:
+  workflow_dispatch:
+    inputs:
+      allow_empty:
+        description: "Pass the smoke test even if the database has no articles yet"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: productpulse-deploy-worker
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash  # explicit bash enables -o pipefail, so `| tee` cannot hide failures
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      HYPERDRIVE_ID: ${{ vars.HYPERDRIVE_ID }}
+      WORKER_URL: ${{ vars.WORKER_URL }}
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - name: Check Cloudflare configuration
+        id: config
+        run: |
+          missing=()
+          [ -n "$CLOUDFLARE_API_TOKEN" ] || missing+=("secret CLOUDFLARE_API_TOKEN")
+          [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || missing+=("secret CLOUDFLARE_ACCOUNT_ID")
+          [ -n "$HYPERDRIVE_ID" ] || missing+=("variable HYPERDRIVE_ID")
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::notice title=Worker deploy skipped::Missing ${missing[*]}. See docs/PROJECT_PROGRESS.md §12."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          elif ! [[ "$HYPERDRIVE_ID" =~ ^[0-9a-f]{32}$ ]]; then
+            echo "::error::HYPERDRIVE_ID should be a 32-character hex ID from the Hyperdrive dashboard."
+            exit 1
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.config.outputs.ready == 'true'
+
+      - uses: actions/setup-node@v4
+        if: steps.config.outputs.ready == 'true'
+        with:
+          node-version: 22
+
+      - name: Install and verify
+        if: steps.config.outputs.ready == 'true'
+        run: |
+          npm install
+          npm run typecheck
+
+      - name: Set Hyperdrive binding
+        if: steps.config.outputs.ready == 'true'
+        run: |
+          sed -i -E "s/\"id\": \"[^\"]+\"/\"id\": \"${HYPERDRIVE_ID}\"/" wrangler.jsonc
+          grep -q "$HYPERDRIVE_ID" wrangler.jsonc
+
+      - name: Deploy
+        id: deploy
+        if: steps.config.outputs.ready == 'true'
+        run: |
+          npm run deploy:worker 2>&1 | tee deploy.log
+          url="${WORKER_URL:-$(grep -oE 'https://[a-zA-Z0-9.-]+\.workers\.dev' deploy.log | head -1)}"
+          if [ -z "$url" ]; then
+            echo "::error::Could not find the Worker URL in wrangler output. Set the WORKER_URL repository variable."
+            exit 1
+          fi
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "Deployed to $url" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Smoke test
+        if: steps.config.outputs.ready == 'true'
+        run: |
+          sleep 5
+          node scripts/smoke-test.mjs "${{ steps.deploy.outputs.url }}" ${{ inputs.allow_empty && '--allow-empty' || '' }} | tee -a "$GITHUB_STEP_SUMMARY"

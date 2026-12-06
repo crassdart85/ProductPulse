@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "noEmit": true
+  },
+  "include": ["worker/**/*.ts", "src/articles.ts", "src/mcp.ts", "src/sources.ts", "src/types.ts"]
+}

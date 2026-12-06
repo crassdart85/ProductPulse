@@ -1,0 +1,102 @@
+import type { Article } from "./types.js";
+
+/**
+ * Runtime-neutral article queries and formatting.
+ * Used by the Node/Express server (pg Pool) and the Cloudflare Worker (pg Client over Hyperdrive),
+ * so this module must not import Node-only APIs.
+ */
+
+export interface Queryable {
+  query(text: string, values?: unknown[]): Promise<{ rows: unknown[] }>;
+}
+
+export interface ArticleQuery {
+  query?: string;
+  category?: string;
+  region?: string;
+  limit?: number;
+}
+
+export interface TrendingTopic {
+  topic: string;
+  mentions: number;
+}
+
+export const CATEGORIES = ["ai", "technology", "product", "startup"] as const;
+export const REGIONS = ["global", "mena", "egypt"] as const;
+
+const ARTICLE_COLUMNS = `id, title, url, source_name, published_at, description, language,
+  category, region, summary_en, summary_ar, why_it_matters_en, why_it_matters_ar,
+  product_opportunity_en, product_opportunity_ar, relevance_score, importance, tags, created_at`;
+
+export function assertTableName(table: string): string {
+  if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(table)) {
+    throw new Error("DATABASE_TABLE must be a simple PostgreSQL table name");
+  }
+  return table;
+}
+
+export async function selectArticles(db: Queryable, table: string, options: ArticleQuery = {}): Promise<Article[]> {
+  const conditions: string[] = [];
+  const values: unknown[] = [];
+
+  if (options.category && (CATEGORIES as readonly string[]).includes(options.category)) {
+    values.push(options.category);
+    conditions.push(`"category" = $${values.length}`);
+  }
+  if (options.region && (REGIONS as readonly string[]).includes(options.region)) {
+    values.push(options.region);
+    conditions.push(`"region" = $${values.length}`);
+  }
+  const search = options.query?.trim().slice(0, 160);
+  if (search) {
+    values.push(`%${search}%`);
+    const p = `$${values.length}`;
+    conditions.push(`("title" ILIKE ${p} OR "description" ILIKE ${p} OR "summary_en" ILIKE ${p} OR "summary_ar" ILIKE ${p})`);
+  }
+
+  values.push(clampInt(options.limit, 1, 100, 20));
+  const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+  const result = await db.query(
+    `SELECT ${ARTICLE_COLUMNS} FROM "${assertTableName(table)}" ${where}
+     ORDER BY "published_at" DESC NULLS LAST, "created_at" DESC
+     LIMIT $${values.length}`,
+    values
+  );
+  return result.rows as Article[];
+}
+
+export function clampInt(value: unknown, min: number, max: number, fallback: number): number {
+  const n = Number(value ?? fallback);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.floor(n)));
+}
+
+export function trendingTopics(articles: Article[], limit = 8): TrendingTopic[] {
+  const counts = new Map<string, number>();
+  for (const article of articles) {
+    for (const tag of article.tags ?? []) counts.set(tag, (counts.get(tag) ?? 0) + 1);
+  }
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, limit)
+    .map(([topic, mentions]) => ({ topic, mentions }));
+}
+
+export function buildBriefing(articles: Article[], language: "en" | "ar"): string {
+  if (!articles.length) {
+    return language === "ar" ? "لا توجد مقالات مفهرسة بعد." : "No articles indexed yet.";
+  }
+  return articles.map((article, index) => {
+    const summary = language === "ar" ? article.summary_ar : article.summary_en;
+    const why = language === "ar" ? article.why_it_matters_ar : article.why_it_matters_en;
+    const opportunity = language === "ar" ? article.product_opportunity_ar : article.product_opportunity_en;
+    return [
+      `${index + 1}. ${article.title}`,
+      summary || article.description,
+      `${language === "ar" ? "الأهمية" : "Why it matters"}: ${why || (language === "ar" ? "لا يتوفر تحليل بعد." : "Analysis not available yet.")}`,
+      opportunity ? `${language === "ar" ? "فرصة منتج" : "Product opportunity"}: ${opportunity}` : "",
+      article.url
+    ].filter(Boolean).join("\n");
+  }).join("\n\n");
+}
