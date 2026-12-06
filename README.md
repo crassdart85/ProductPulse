@@ -122,11 +122,15 @@ Configure the service's health check at / and expose the MCP endpoint at /mcp. S
 
 ## Dashboard UI
 
-The dashboard is implemented in web/src/app.js and web/index.html. It uses the official MCP Apps View SDK (@modelcontextprotocol/ext-apps) and is bundled into web/dist/app.js during the build. The MCP server registers the UI resource at ui://productpulse/dashboard-v1.html and exposes open_productpulse_dashboard as the entry point.
+The dashboard is implemented in web/src/app.js and web/index.html. It uses the official MCP Apps View SDK (@modelcontextprotocol/ext-apps) when opened inside ChatGPT, and automatically falls back to a standalone read-only HTTP API when opened in a normal browser. The MCP server registers the UI resource at ui://productpulse/dashboard-v1.html and exposes open_productpulse_dashboard as the entry point. After deployment, the standalone dashboard is available at /dashboard; its read-only data endpoints are /api/dashboard and /api/briefing.
 
 The UI calls data-only MCP tools for refresh, search, and daily briefings; it does not connect directly to the database. The dashboard render tool is kept separate from refresh calls to avoid unnecessary widget remounts. It reads the host locale and theme, supports an English/Arabic toggle, and escapes publisher content before rendering it.
 
-## ChatGPT connection and deployment
+## Standalone dashboard and ChatGPT connection
+
+The same Node service serves a browser dashboard at `/dashboard`, a read-only dashboard API at `/api/dashboard`, and a basic daily briefing API at `/api/briefing`. These routes read from Neon server-side; the browser never receives `DATABASE_URL`.
+
+To make the dashboard and ChatGPT app publicly accessible:
 
 1. Deploy this Node service to a public HTTPS host.
 2. Configure the host's health check to use /.
