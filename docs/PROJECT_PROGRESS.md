@@ -298,6 +298,9 @@ An automatic, bilingual blog served by the Worker (`src/blog.ts`). It is free an
 - `/blog/feed.xml` (and `?lang=ar`) is an RSS 2.0 feed of completed days only (the last 14), with full post HTML, so students can follow it in any reader or by RSS-to-email.
 - `/blog/weekly` is a weekly digest of the 8 most important enriched stories of the last 7 days, with a **Copy for Substack** button (copies rich HTML that pastes into the Substack editor with formatting and links).
 - `/blog/weekly?lang=both` gives a bilingual digest (English, then Arabic) for a single Substack post.
+- `/blog/substack/YYYY-MM-DD` (or `/blog/substack/yesterday`) gives a Substack-ready copy of one day's briefing (the top 8 analysed stories plus the day's intro); `?lang=both` makes it bilingual.
+- **First Substack post published** on 6 December 2026, 15:03 Riyadh: https://productpulsemena.substack.com/p/productpulse-weekly-6-december-2026 (bilingual welcome plus the weekly digest, with subscribe buttons).
+- **Daily routine:** a scheduled task at 08:45 Cairo time drafts the bilingual daily post on Substack from `/blog/substack/yesterday?lang=both` and notifies the owner, who publishes it around 09:00. Publishing stays a manual tap because each public post in the owner's name needs their approval.
 - **Substack:** publication **ProductPulse by Moatasem** at https://productpulsemena.substack.com was created on 6 December 2026 (`productpulse` was taken). Weekly posts are drafted from `/blog/weekly?lang=both` and published by the owner.
 - Editor's intros are stored in `blog_days` (created automatically). The enrichment cron writes at most one per run for the last 3 completed days: yesterday's waits until its articles are analysed, or until noon Riyadh time.
 - Pages are cached (5 min for today, 1 h for past days) to stay well within free limits. All article text is HTML-escaped (verified with injected markup) and links are restricted to http(s).

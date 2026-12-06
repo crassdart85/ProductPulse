@@ -176,6 +176,18 @@ async function blog(request: Request, env: Env): Promise<Response | null> {
     });
     return new Response(xml, { headers: { "content-type": "application/rss+xml; charset=utf-8", "cache-control": "public, max-age=900" } });
   }
+  // Substack-ready copy of one day's briefing: /blog/substack/YYYY-MM-DD or /blog/substack/yesterday
+  const substack = path.match(/^\/blog\/substack\/(\d{4}-\d{2}-\d{2}|yesterday)$/);
+  if (substack) {
+    const day = substack[1] === "yesterday" ? addDays(riyadhToday(), -1) : substack[1]!;
+    if (!isDay(day)) return null;
+    const pasteLang = url.searchParams.get("lang") === "both" ? "both" : lang;
+    const { articles, intro } = await withDatabase(env, async (c) => ({
+      articles: (await articlesForDay(c, TABLE, day)).filter((a) => a.enriched).slice(0, 8),
+      intro: await getIntro(c, day)
+    }));
+    return html(renderWeekly(day, articles, pasteLang, "daily", intro), 300);
+  }
   const match = path.match(/^\/blog\/(\d{4}-\d{2}-\d{2})$/);
   if (match && isDay(match[1]!)) {
     const day = match[1]!;
