@@ -38,5 +38,6 @@
     "typescript": "^5.9.2",
     "esbuild": "^0.25.12",
     "wrangler": "^4.52.0"
-  }
+  },
+  "license": "MIT"
 }

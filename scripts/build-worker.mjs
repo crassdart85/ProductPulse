@@ -8,4 +8,6 @@ if (!template.includes("__PRODUCTPULSE_BUNDLE__")) {
 const html = template.replace("__PRODUCTPULSE_BUNDLE__", bundle);
 await mkdir("worker/public", { recursive: true });
 await writeFile("worker/public/index.html", html);
+// Static pages served as-is by Workers Assets (/privacy -> privacy.html).
+await writeFile("worker/public/privacy.html", await readFile("web/privacy.html", "utf8"));
 console.log("Built standalone ProductPulse dashboard at worker/public/index.html");

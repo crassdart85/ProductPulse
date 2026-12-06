@@ -8,7 +8,18 @@
   },
   "homepage": "https://productpulse.crassdart.workers.dev",
   "repository": "https://github.com/crassdart85/ProductPulse",
-  "keywords": ["product-management", "ai-news", "mena", "egypt", "arabic", "startups", "briefing"],
+  "license": "MIT",
+  "icon": "./.claude-plugin/icon.png",
+  "privacyPolicyUrl": "https://productpulse.crassdart.workers.dev/privacy",
+  "keywords": [
+    "product-management",
+    "ai-news",
+    "mena",
+    "egypt",
+    "arabic",
+    "startups",
+    "briefing"
+  ],
   "mcpServers": {
     "productpulse": {
       "type": "http",

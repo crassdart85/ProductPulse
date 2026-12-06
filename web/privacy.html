@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>ProductPulse — Privacy policy</title>
+<style>
+  :root { --ink:#17211f; --muted:#5f6b66; --page:#f7f8f6; --line:#e3e8e4; --green:#176b50; }
+  @media (prefers-color-scheme: dark) { :root { --ink:#edf4ef; --muted:#a0afa7; --page:#101815; --line:#2b3831; --green:#84d5ae; } }
+  body { margin:0; background:var(--page); color:var(--ink); font:16px/1.65 Inter,-apple-system,"Segoe UI",sans-serif; }
+  main { max-width:720px; margin:0 auto; padding:48px 24px 64px; }
+  h1 { font-size:32px; letter-spacing:-0.5px; margin:0 0 4px; }
+  h2 { font-size:19px; margin:32px 0 8px; }
+  p, li { color:var(--ink); }
+  .muted { color:var(--muted); }
+  a { color:var(--green); }
+  hr { border:0; border-top:1px solid var(--line); margin:40px 0 24px; }
+  [lang=ar] { direction:rtl; text-align:right; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Privacy policy</h1>
+  <p class="muted">ProductPulse · Last updated 6 December 2026</p>
+
+  <p>ProductPulse is a read-only news and analysis service for AI, technology, product management and Egypt/MENA startups. It is available as a web dashboard, an HTTP API and an MCP server (including the ProductPulse plugin for Claude). This policy explains what data it handles.</p>
+
+  <h2>What we do not collect</h2>
+  <ul>
+    <li>No accounts, sign-ins or user profiles.</li>
+    <li>No cookies, tracking pixels or third-party analytics.</li>
+    <li>Your questions, searches and tool calls are not stored in the ProductPulse database. The service only reads from it.</li>
+  </ul>
+
+  <h2>What is processed</h2>
+  <ul>
+    <li><strong>Requests.</strong> ProductPulse runs on Cloudflare Workers. Like any website, Cloudflare processes standard request data (IP address, requested URL including any search query in it, time, user agent) to deliver the service, and may keep it in short-lived operational logs under <a href="https://www.cloudflare.com/privacypolicy/">Cloudflare's privacy policy</a>. ProductPulse does not use this data to identify or profile anyone.</li>
+    <li><strong>Article data.</strong> The database (Neon PostgreSQL) stores only public information from publisher RSS feeds: headlines, links, publication dates and descriptions.</li>
+    <li><strong>AI analysis.</strong> Article text, never user data, is sent to Cloudflare Workers AI to generate English/Arabic summaries, "why it matters" notes, product opportunities and tags. This analysis is machine-generated and may contain errors. Always check the original publisher link.</li>
+  </ul>
+
+  <h2>When you use ProductPulse inside an AI assistant</h2>
+  <p>If you connect ProductPulse to Claude or another assistant, that assistant's provider handles your conversation under its own privacy policy. ProductPulse only receives the tool call itself, such as a search keyword or a briefing language, and answers it.</p>
+
+  <h2>Children</h2>
+  <p>ProductPulse is a professional news service and is not directed at children.</p>
+
+  <h2>Changes and contact</h2>
+  <p>Material changes will be reflected on this page with a new date. For questions or requests, open an issue at <a href="https://github.com/crassdart85/ProductPulse/issues">github.com/crassdart85/ProductPulse/issues</a>.</p>
+
+  <hr>
+
+  <section lang="ar">
+    <h1>سياسة الخصوصية</h1>
+    <p class="muted">ProductPulse · آخر تحديث: 6 ديسمبر 2026</p>
+    <p>ProductPulse خدمة للقراءة فقط تقدّم أخبارًا وتحليلات حول الذكاء الاصطناعي والتقنية وإدارة المنتجات والشركات الناشئة في مصر والشرق الأوسط وشمال أفريقيا.</p>
+    <ul>
+      <li>لا توجد حسابات ولا ملفات تعريف ارتباط (cookies) ولا أدوات تتبع.</li>
+      <li>لا تُحفَظ أسئلتك أو عمليات البحث أو استدعاءات الأدوات في قاعدة بيانات ProductPulse.</li>
+      <li>تعمل الخدمة على Cloudflare، التي تعالج بيانات الطلب المعتادة (مثل عنوان IP والرابط المطلوب ووقت الطلب) لتشغيل الخدمة وفق سياسة الخصوصية الخاصة بها.</li>
+      <li>تخزّن قاعدة البيانات معلومات عامة فقط من خلاصات RSS الخاصة بالناشرين. ويُرسَل نص المقالات وحده، دون أي بيانات للمستخدمين، إلى Cloudflare Workers AI لإنشاء الملخصات والتحليلات، وهي مولَّدة آليًا وقد تحتوي على أخطاء.</li>
+    </ul>
+    <p>للاستفسارات: <a href="https://github.com/crassdart85/ProductPulse/issues">GitHub Issues</a>.</p>
+  </section>
+</main>
+</body>
+</html>
