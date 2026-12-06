@@ -276,9 +276,17 @@ Fix:
 - `LICENSE` (MIT) added at the repository root.
 - A bilingual privacy policy is served at https://productpulse.crassdart.workers.dev/privacy (no accounts, cookies or analytics; Cloudflare processes standard request data; only public article text is sent to Workers AI).
 
-## 9d. Ingestion schedule
+## 9d. Ingestion schedule (moved to Cloudflare)
 
-The `*/15` GitHub Actions schedule never fired after the workflow was added: only two manual runs existed by 10:00 UTC. A manual run at 09:55 UTC succeeded; it saved 0 rows because no feed had new items. The schedule was moved to off-peak minutes (`7,22,37,52 * * * *`), because GitHub delays or drops schedules on busy minutes. If scheduled runs still do not appear, the fallback is to trigger ingestion from the Worker's cron (this needs a GitHub token stored as a Worker secret).
+The `*/15` GitHub Actions schedule never fired after the workflow was added: only two manual runs existed by 10:00 UTC. A manual run at 09:55 UTC succeeded; it saved 0 rows because no feed had new items. The schedule was moved to off-peak minutes (`7,22,37,52 * * * *`), because GitHub delays or drops schedules on busy minutes. Scheduled runs still did not appear, so ingestion moved into the Worker:
+
+- `src/feeds.ts`: a dependency-free RSS 2.0/Atom reader built for the Workers CPU budget. It reads only the start of each feed (stopping once 20 items are complete, at most 400 KB) and parses with regular expressions. On saved copies of all four live feeds it returns the same URLs and titles as `rss-parser`, in 0.4–2 ms per feed (`scripts/test-feeds.ts`).
+- The Worker cron `7,22,37,52 * * * *` runs ingestion; `*/15 * * * *` runs AI enrichment. Separate schedules give each invocation its own CPU budget. One failing feed never stops the others, and existing URLs are skipped (`ON CONFLICT DO NOTHING`).
+- Publisher categories become tags at ingestion, and language is detected from the title.
+- `insertArticles` in `src/articles.ts` is now shared by the Worker and the Node ingestion script.
+- Tested end to end against local PostgreSQL with the live feeds (`scripts/test-ingest.ts`): 70 collected and saved on the first run, 0 duplicates saved on the second.
+- `.github/workflows/ingest.yml` is now manual-only, kept for backfills and the optional OpenAI path.
+- `/api/enrichment` also reports `last_article_added_at`, so you can see whether ingestion is running.
 
 ## 10. Current status — completed vs pending
 
@@ -318,7 +326,7 @@ The `*/15` GitHub Actions schedule never fired after the workflow was added: onl
 - [x] Registered as a custom connector in Claude and verified with live tool calls.
 - [x] Claude plugin (`plugin/`) passes validation; license, icon and privacy policy added.
 - [x] Plugin submitted to the Claude plugin directory on 6 December 2026 (plugin path `plugin`, tracking `main`, auto-publish off). Status: waiting for the security scan, then review. After publication, connect the Claude GitHub App on the plugin page so pushes are picked up in minutes.
-- [ ] Confirm the GitHub Actions ingestion schedule fires on its own (off-peak cron).
+- [ ] Confirm the first scheduled ingestion run from the Worker cron (check `last_article_added_at` on `/api/enrichment`).
 - [ ] Add further MENA and product-management source adapters.
 - [x] AI enrichment enabled on Cloudflare Workers AI free allocation (Gemma 4), running from the Worker cron. Verify the first live enriched articles.
 

@@ -1,9 +1,9 @@
 name: ProductPulse RSS ingestion
 
+# Scheduled ingestion now runs in the Cloudflare Worker (cron "7,22,37,52 * * * *").
+# GitHub's schedule never fired reliably for this repo, so this workflow is manual-only:
+# use it for a one-off backfill, or for the optional OpenAI enrichment path.
 on:
-  schedule:
-    # Off-peak minutes: GitHub delays or drops schedules at :00/:15/:30/:45 under load.
-    - cron: "7,22,37,52 * * * *"
   workflow_dispatch:
 
 permissions:

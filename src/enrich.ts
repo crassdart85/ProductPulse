@@ -266,7 +266,8 @@ export async function enrichmentStatus(db: Queryable, table: string) {
        count(*) FILTER (WHERE enriched_at IS NULL AND enrich_attempts < $1)::int AS pending,
        count(*) FILTER (WHERE enriched_at IS NULL AND enrich_attempts >= $1)::int AS gave_up,
        count(*) FILTER (WHERE cardinality(tags) > 0)::int AS tagged,
-       max(enriched_at) AS last_enriched_at
+       max(enriched_at) AS last_enriched_at,
+       max(created_at) AS last_article_added_at
      FROM "${t}"`,
     [MAX_ATTEMPTS]
   );

@@ -3,13 +3,19 @@ import { createMcpHandler } from "@modelcontextprotocol/server";
 import { buildBriefing, clampInt, selectArticles, trendingTopics, type ArticleQuery } from "../src/articles.js";
 import { createProductPulseServer, SERVER_VERSION } from "../src/mcp.js";
 import { enrichmentStatus, enrichPending, type AiRunner } from "../src/enrich.js";
+import { ingestSources } from "../src/feeds.js";
+import { SOURCES } from "../src/sources.js";
 
 interface Env {
   HYPERDRIVE?: { connectionString: string };
   ASSETS: { fetch(request: Request): Promise<Response> };
   AI?: AiRunner;
   ENRICH_BATCH_SIZE?: string;
+  INGEST_LIMIT_PER_SOURCE?: string;
 }
+
+/** Must match the ingestion schedule in wrangler.jsonc; every other schedule runs enrichment. */
+const INGEST_CRON = "7,22,37,52 * * * *";
 
 interface ScheduledContext {
   waitUntil(promise: Promise<unknown>): void;
@@ -102,11 +108,20 @@ async function runEnrichment(env: Env): Promise<void> {
   console.log("[ProductPulse enrich]", JSON.stringify(result));
 }
 
+/** Cron: collect new articles from the enabled RSS/Atom sources into Neon. */
+async function runIngestion(env: Env): Promise<void> {
+  const limitPerSource = Math.max(1, Math.min(50, Number(env.INGEST_LIMIT_PER_SOURCE) || 20));
+  const result = await withDatabase(env, (client) => ingestSources(client, TABLE, SOURCES, { limitPerSource }));
+  console.log("[ProductPulse ingest]", JSON.stringify(result));
+}
+
 export default {
-  // Awaited directly (not ctx.waitUntil): cron invocations may run up to 15 minutes,
+  // Ingestion and enrichment run on separate schedules, so each invocation gets its own CPU budget.
+  // Work is awaited directly (not ctx.waitUntil): cron invocations may run up to 15 minutes,
   // whereas waitUntil work is cut off ~30 s after the handler returns.
-  async scheduled(_controller: unknown, env: Env, _ctx: ScheduledContext): Promise<void> {
-    await runEnrichment(env);
+  async scheduled(controller: { cron?: string }, env: Env, _ctx: ScheduledContext): Promise<void> {
+    if (controller.cron === INGEST_CRON) await runIngestion(env);
+    else await runEnrichment(env);
   },
 
   async fetch(request: Request, env: Env): Promise<Response> {

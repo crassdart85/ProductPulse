@@ -16,8 +16,9 @@
   },
   // Workers AI enriches stored articles (Arabic, analysis, tags) on the free daily allocation.
   "ai": { "binding": "AI" },
-  "triggers": { "crons": ["*/15 * * * *"] },
-  "vars": { "ENRICH_BATCH_SIZE": "6" },
+  // "*/15" = AI enrichment; "7,22,37,52" = RSS ingestion (must match INGEST_CRON in worker/index.ts).
+  "triggers": { "crons": ["*/15 * * * *", "7,22,37,52 * * * *"] },
+  "vars": { "ENRICH_BATCH_SIZE": "6", "INGEST_LIMIT_PER_SOURCE": "20" },
   "hyperdrive": [
     {
       "binding": "HYPERDRIVE",

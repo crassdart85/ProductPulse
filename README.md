@@ -93,7 +93,7 @@ Do not paste the connection string into source code, issues, commits, or chat. I
 
 ## Scheduled ingestion
 
-The workflow at [.github/workflows/ingest.yml](.github/workflows/ingest.yml) runs every 15 minutes and can also be triggered manually from the Actions tab.
+Ingestion runs in the Cloudflare Worker on the cron `7,22,37,52 * * * *` (see `src/feeds.ts`), writing straight to Neon through Hyperdrive. The workflow at [.github/workflows/ingest.yml](.github/workflows/ingest.yml) is manual-only and kept for backfills; it uses the settings below.
 
 Required GitHub Actions secret:
 
