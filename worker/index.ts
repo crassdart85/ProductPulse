@@ -10,8 +10,11 @@ import {
   renderFeed, renderIndex, renderPost, renderWeekly, riyadhToday, type Lang
 } from "../src/blog.js";
 import { SOURCES } from "../src/sources.js";
+import {
+  completeConnection, connectUrl, keyMatches, linkedInConfigured, linkedInStatus, postDailyToLinkedIn, type LinkedInEnv
+} from "../src/linkedin.js";
 
-interface Env {
+interface Env extends LinkedInEnv {
   HYPERDRIVE?: { connectionString: string };
   ASSETS: { fetch(request: Request): Promise<Response> };
   AI?: AiRunner;
@@ -21,6 +24,8 @@ interface Env {
 
 /** Must match the ingestion schedule in wrangler.jsonc; every other schedule runs enrichment. */
 const INGEST_CRON = "7,22,37,52 * * * *";
+/** Must match the LinkedIn schedule in wrangler.jsonc: 07:05 UTC = 09:05 Cairo (winter) / 10:05 Riyadh. */
+const LINKEDIN_CRON = "5 7 * * *";
 
 interface ScheduledContext {
   waitUntil(promise: Promise<unknown>): void;
@@ -218,6 +223,67 @@ async function blog(request: Request, env: Env): Promise<Response | null> {
   return null;
 }
 
+/** Cron: post yesterday's briefing to the owner's LinkedIn profile (once per day). */
+async function runLinkedIn(env: Env): Promise<void> {
+  if (!linkedInConfigured(env)) {
+    console.warn("[ProductPulse linkedin] LINKEDIN_* secrets not set; skipping");
+    return;
+  }
+  await withDatabase(env, async (client) => {
+    try {
+      const result = await postDailyToLinkedIn(client, env, TABLE);
+      console.log("[ProductPulse linkedin]", JSON.stringify(result));
+      await recordRun(client, "linkedin", result.status !== "skipped" || /already posted|no analysed/.test(result.reason), result);
+    } catch (error) {
+      await recordRun(client, "linkedin", false, { error: String(error instanceof Error ? error.message : error).slice(0, 300) });
+      throw error;
+    }
+  });
+}
+
+/** /linkedin/connect, /linkedin/callback, /linkedin/status, /linkedin/preview, POST /linkedin/post. */
+async function linkedin(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  if (!linkedInConfigured(env)) return json({ error: "LinkedIn is not configured (LINKEDIN_CLIENT_ID, LINKEDIN_CLIENT_SECRET, LINKEDIN_ADMIN_KEY)" }, 503);
+  const page = (title: string, message: string, status = 200) => new Response(
+    `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>` +
+    `<body style="font-family:system-ui;max-width:560px;margin:48px auto;padding:0 16px"><h1>${title}</h1><p>${message}</p></body>`,
+    { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+  const escapeHtml = (v: string) => v.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+  // The callback is protected by the signed OAuth state rather than the admin key.
+  if (url.pathname === "/linkedin/callback") {
+    if (url.searchParams.get("error")) return page("LinkedIn not connected", escapeHtml(url.searchParams.get("error_description") ?? "Sign-in was cancelled."), 400);
+    try {
+      const result = await withDatabase(env, (c) => completeConnection(c, env, url.origin, url.searchParams.get("code"), url.searchParams.get("state")));
+      return page("LinkedIn connected", `Connected as ${escapeHtml(result.name ?? "your profile")}. ProductPulse will post the daily briefing every morning. ` +
+        `The connection lasts about ${result.expiresInDays} days; reconnect before it expires.`);
+    } catch (error) {
+      return page("LinkedIn not connected", escapeHtml(error instanceof Error ? error.message : String(error)), 400);
+    }
+  }
+
+  const key = request.headers.get("x-admin-key") ?? url.searchParams.get("key");
+  if (!keyMatches(env, key)) return json({ error: "Not found" }, 404);
+  const day = url.searchParams.get("day") ?? undefined;
+  if (day && !isDay(day)) return json({ error: "day must be YYYY-MM-DD" }, 400);
+
+  if (url.pathname === "/linkedin/connect" && request.method === "GET") {
+    return Response.redirect(await connectUrl(env, url.origin), 302);
+  }
+  if (url.pathname === "/linkedin/status" && request.method === "GET") {
+    return json(await withDatabase(env, (c) => linkedInStatus(c)));
+  }
+  if (url.pathname === "/linkedin/preview" && request.method === "GET") {
+    return json(await withDatabase(env, (c) => postDailyToLinkedIn(c, env, TABLE, { day, dryRun: true })));
+  }
+  if (url.pathname === "/linkedin/post" && request.method === "POST") {
+    const force = url.searchParams.get("force") === "1";
+    return json(await withDatabase(env, (c) => postDailyToLinkedIn(c, env, TABLE, { day, force })));
+  }
+  return json({ error: "Not found" }, 404);
+}
+
 /** Cron: collect new articles from one enabled RSS/Atom source into Neon. */
 async function runIngestion(env: Env, scheduledTime: number): Promise<void> {
   const limitPerSource = Math.max(1, Math.min(50, Number(env.INGEST_LIMIT_PER_SOURCE) || 20));
@@ -243,6 +309,7 @@ export default {
   async scheduled(controller: { cron?: string; scheduledTime?: number }, env: Env, _ctx: ScheduledContext): Promise<void> {
     console.log("[ProductPulse cron]", controller.cron);
     if (controller.cron === INGEST_CRON) await runIngestion(env, controller.scheduledTime ?? Date.now());
+    else if (controller.cron === LINKEDIN_CRON) await runLinkedIn(env);
     else await runEnrichment(env);
   },
 
@@ -250,6 +317,7 @@ export default {
     const url = new URL(request.url);
     try {
       if (url.pathname === "/mcp") return await mcp(request, env);
+      if (url.pathname.startsWith("/linkedin/")) return await linkedin(request, env);
 
       if (request.method !== "GET" && request.method !== "HEAD") {
         return json({ error: "Method not allowed" }, 405);

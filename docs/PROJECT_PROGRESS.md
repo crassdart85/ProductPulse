@@ -300,11 +300,22 @@ An automatic, bilingual blog served by the Worker (`src/blog.ts`). It is free an
 - `/blog/weekly?lang=both` gives a bilingual digest (English, then Arabic) for a single Substack post.
 - `/blog/substack/YYYY-MM-DD` (or `/blog/substack/yesterday`) gives a Substack-ready copy of one day's briefing (the top 8 analysed stories plus the day's intro); `?lang=both` makes it bilingual.
 - **First Substack post published** on 6 December 2026, 15:03 Riyadh: https://productpulsemena.substack.com/p/productpulse-weekly-6-december-2026 (bilingual welcome plus the weekly digest, with subscribe buttons).
-- **Daily routine:** a scheduled task at 08:45 Cairo time drafts the bilingual daily post on Substack from `/blog/substack/yesterday?lang=both` and notifies the owner, who publishes it around 09:00. Publishing stays a manual tap because each public post in the owner's name needs their approval.
+- **Daily routine:** a scheduled task at 08:45 Cairo time builds the bilingual daily post on Substack from `/blog/substack/yesterday?lang=both` and, since 7 December 2026 (owner's decision), publishes it without review and notifies the owner. Title format: "ProductPulse Daily: <publication date>" (English only; Arabic in the subtitle). It drives the Claude desktop app's browser, so the owner's PC must be awake at that time.
 - **Substack:** publication **ProductPulse by Moatasem** at https://productpulsemena.substack.com was created on 6 December 2026 (`productpulse` was taken). Weekly posts are drafted from `/blog/weekly?lang=both` and published by the owner.
 - Editor's intros are stored in `blog_days` (created automatically). The enrichment cron writes at most one per run for the last 3 completed days: yesterday's waits until its articles are analysed, or until noon Riyadh time.
 - Pages are cached (5 min for today, 1 h for past days) to stay well within free limits. All article text is HTML-escaped (verified with injected markup) and links are restricted to http(s).
 - Checked locally with Playwright screenshots (desktop English, mobile Arabic RTL, weekly page); the feed validates as XML.
+
+## 9g. Daily LinkedIn post (7 December 2026)
+
+The Worker posts yesterday's briefing to the owner's **personal LinkedIn profile** every day at 07:05 UTC (09:05 Cairo in winter, 10:05 in summer). No computer needs to be on (`src/linkedin.ts`).
+
+- Post: "ProductPulse Daily: <publication date>", the day's intro, the top 5 analysed stories (title and source), the PM takeaway, a link card to `/blog/YYYY-MM-DD`, and #ProductManagement #AI #MENA. Text is escaped for LinkedIn's "little text" format and kept under 3,000 characters.
+- Uses LinkedIn's official Posts API (`POST /rest/posts`). The monthly `LinkedIn-Version` is found automatically (newest accepted of the last 10 months) unless `LINKEDIN_API_VERSION` pins one.
+- Each day is posted once: `linkedin_posts` (created automatically) claims the day before posting and releases it if LinkedIn rejects the post. Results appear as job `linkedin` in `/api/enrichment` → `lastRuns`.
+- Admin routes (need `?key=` or header `x-admin-key` = `LINKEDIN_ADMIN_KEY`; wrong key → 404): `GET /linkedin/connect` (one-time LinkedIn sign-in), `GET /linkedin/status`, `GET /linkedin/preview[?day=YYYY-MM-DD]`, `POST /linkedin/post[?day=…&force=1]`. `/linkedin/callback` is protected by a signed, 10-minute OAuth state.
+- The token is stored in `linkedin_auth` (Neon). LinkedIn gives ≈60-day tokens with no refresh for this product, so the owner reconnects about every 2 months (`/linkedin/status` shows `daysLeft`). `LINKEDIN_ENABLED=false` pauses posting.
+- Offline test: `npx tsx scripts/test-linkedin.ts`.
 
 ## 9f. Duplicate stories (6 December 2026)
 

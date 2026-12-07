@@ -12,12 +12,14 @@
   "assets": {
     "directory": "./worker/public",
     "binding": "ASSETS",
-    "run_worker_first": ["/api/*", "/mcp", "/dashboard", "/health", "/blog", "/blog/*"]
+    "run_worker_first": ["/api/*", "/mcp", "/dashboard", "/health", "/blog", "/blog/*", "/linkedin/*"]
   },
   // Workers AI enriches stored articles (Arabic, analysis, tags) on the free daily allocation.
   "ai": { "binding": "AI" },
-  // "*/15" = AI enrichment; "7,22,37,52" = RSS ingestion (must match INGEST_CRON in worker/index.ts).
-  "triggers": { "crons": ["*/15 * * * *", "7,22,37,52 * * * *"] },
+  // "*/15" = AI enrichment; "7,22,37,52" = RSS ingestion; "5 7" = daily LinkedIn post at 09:05 Cairo
+  // (winter time). Must match INGEST_CRON / LINKEDIN_CRON in worker/index.ts.
+  // LinkedIn secrets (wrangler secret put): LINKEDIN_CLIENT_ID, LINKEDIN_CLIENT_SECRET, LINKEDIN_ADMIN_KEY.
+  "triggers": { "crons": ["*/15 * * * *", "7,22,37,52 * * * *", "5 7 * * *"] },
   "vars": { "ENRICH_BATCH_SIZE": "6", "INGEST_LIMIT_PER_SOURCE": "20" },
   "hyperdrive": [
     {

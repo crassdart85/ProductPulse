@@ -164,6 +164,16 @@ Once deployed, register `https://<worker-url>/mcp` as the app's MCP server URL. 
 
 `/blog` serves an automatic daily briefing per day (`/blog/YYYY-MM-DD`), an RSS feed (`/blog/feed.xml`) and a weekly digest with a "Copy for Substack" button (`/blog/weekly`). Add `?lang=ar` for Arabic. Source: `src/blog.ts`.
 
+### Daily LinkedIn post
+
+The Worker posts yesterday's briefing to the owner's personal LinkedIn profile every day at 07:05 UTC (`src/linkedin.ts`). One-time setup:
+
+1. At https://www.linkedin.com/developers/apps create an app (it must be linked to a LinkedIn Page; any page you admin works). Under **Products**, add **Sign In with LinkedIn using OpenID Connect** and **Share on LinkedIn**.
+2. Under **Auth → Authorized redirect URLs**, add `https://productpulse.crassdart.workers.dev/linkedin/callback`.
+3. Add the Worker secrets (Cloudflare dashboard → Worker → Settings → Variables and Secrets, or `wrangler secret put`): `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET`, and `LINKEDIN_ADMIN_KEY` (a long random string you choose).
+4. Open `https://productpulse.crassdart.workers.dev/linkedin/connect?key=<LINKEDIN_ADMIN_KEY>` and approve.
+5. Check `…/linkedin/preview?key=…` for the text, `…/linkedin/status?key=…` for the connection. Reconnect (step 4) about every 60 days.
+
 ## Claude plugin
 
 `plugin/` packages ProductPulse as a Claude plugin: it connects to the live MCP server and adds a `productpulse-briefing` skill. Validate it with `claude plugin validate plugin`. For the plugin directory, set the plugin path to `plugin`. The privacy policy is at `/privacy` (source: `web/privacy.html`).
