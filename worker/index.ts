@@ -281,7 +281,7 @@ async function linkedin(request: Request, env: Env): Promise<Response> {
     return Response.redirect(await connectUrl(env, url.origin), 302);
   }
   if (url.pathname === "/linkedin/status" && request.method === "GET") {
-    return json(await withDatabase(env, (c) => linkedInStatus(c)));
+    return json(await withDatabase(env, (c) => linkedInStatus(c, env)));
   }
   if (url.pathname === "/linkedin/preview" && request.method === "GET") {
     return json(await withDatabase(env, (c) => postDailyToLinkedIn(c, env, TABLE, { day, dryRun: true, ai: env.AI })));

@@ -57,12 +57,31 @@ async function getAuth(db: Queryable): Promise<Auth | null> {
   return row ? { ...row, expires_at: new Date(row.expires_at) } : null;
 }
 
-export async function linkedInStatus(db: Queryable) {
+/** Non-reversible fingerprint (first 8 hex chars of SHA-256), to compare credentials without showing them. */
+export async function fingerprint(value: string): Promise<string> {
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(value)));
+  return [...hash.slice(0, 4)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** Shape of the configured credentials (lengths and fingerprints only), for diagnosing "Client authentication failed". */
+export async function credentialCheck(env: LinkedInEnv) {
+  const id = env.LINKEDIN_CLIENT_ID ?? "";
+  const secret = env.LINKEDIN_CLIENT_SECRET ?? "";
+  return {
+    clientId: id.trim(),
+    clientSecretLength: secret.trim().length,
+    clientSecretHadWhitespace: secret !== secret.trim() || /\s/.test(secret.trim()),
+    clientSecretFingerprint: await fingerprint(secret.trim())
+  };
+}
+
+export async function linkedInStatus(db: Queryable, env?: LinkedInEnv) {
   const auth = await getAuth(db);
+  const credentials = env ? await credentialCheck(env) : undefined;
   const { rows } = await db.query(`SELECT to_char(day, 'YYYY-MM-DD') AS day, post_urn, posted_at FROM linkedin_posts ORDER BY day DESC LIMIT 5`);
-  if (!auth) return { connected: false, recentPosts: rows };
+  if (!auth) return { connected: false, credentials, recentPosts: rows };
   const daysLeft = Math.floor((auth.expires_at.getTime() - Date.now()) / 86_400_000);
-  return { connected: daysLeft >= 0, name: auth.name, expiresAt: auth.expires_at.toISOString(), daysLeft, recentPosts: rows };
+  return { connected: daysLeft >= 0, name: auth.name, expiresAt: auth.expires_at.toISOString(), daysLeft, credentials, recentPosts: rows };
 }
 
 // ---------- admin key and OAuth state ----------
