@@ -101,7 +101,7 @@ async function stateValid(env: LinkedInEnv, state: string | null): Promise<boole
 export async function connectUrl(env: LinkedInEnv, origin: string): Promise<string> {
   const params = new URLSearchParams({
     response_type: "code",
-    client_id: env.LINKEDIN_CLIENT_ID!,
+    client_id: env.LINKEDIN_CLIENT_ID!.trim(),
     redirect_uri: redirectUri(origin),
     state: await makeState(env),
     scope: SCOPES
@@ -117,7 +117,7 @@ export async function completeConnection(db: Queryable, env: LinkedInEnv, origin
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
       grant_type: "authorization_code", code, redirect_uri: redirectUri(origin),
-      client_id: env.LINKEDIN_CLIENT_ID!, client_secret: env.LINKEDIN_CLIENT_SECRET!
+      client_id: env.LINKEDIN_CLIENT_ID!.trim(), client_secret: env.LINKEDIN_CLIENT_SECRET!.trim()
     })
   });
   const token = await tokenRes.json() as { access_token?: string; expires_in?: number; error_description?: string };
