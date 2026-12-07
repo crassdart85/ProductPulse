@@ -253,13 +253,22 @@ async function linkedin(request: Request, env: Env): Promise<Response> {
 
   // The callback is protected by the signed OAuth state rather than the admin key.
   if (url.pathname === "/linkedin/callback") {
-    if (url.searchParams.get("error")) return page("LinkedIn not connected", escapeHtml(url.searchParams.get("error_description") ?? "Sign-in was cancelled."), 400);
+    // Failures are recorded as job "linkedin-connect" in /api/enrichment → lastRuns (no secrets in the message).
+    const fail = async (message: string) => {
+      console.error("[ProductPulse linkedin-connect]", message);
+      await withDatabase(env, (c) => recordRun(c, "linkedin-connect", false, { error: message.slice(0, 300) })).catch(() => undefined);
+      return page("LinkedIn not connected", escapeHtml(message), 400);
+    };
+    if (url.searchParams.get("error")) {
+      return fail(`${url.searchParams.get("error")}: ${url.searchParams.get("error_description") ?? "Sign-in was cancelled."}`);
+    }
     try {
       const result = await withDatabase(env, (c) => completeConnection(c, env, url.origin, url.searchParams.get("code"), url.searchParams.get("state")));
+      await withDatabase(env, (c) => recordRun(c, "linkedin-connect", true, { name: result.name, expiresInDays: result.expiresInDays })).catch(() => undefined);
       return page("LinkedIn connected", `Connected as ${escapeHtml(result.name ?? "your profile")}. ProductPulse will post the daily briefing every morning. ` +
         `The connection lasts about ${result.expiresInDays} days; reconnect before it expires.`);
     } catch (error) {
-      return page("LinkedIn not connected", escapeHtml(error instanceof Error ? error.message : String(error)), 400);
+      return fail(error instanceof Error ? error.message : String(error));
     }
   }
 

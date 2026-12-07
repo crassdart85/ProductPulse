@@ -157,10 +157,11 @@ export function arabicLineOk(line: string): boolean {
   return t.length >= 10 && t.length <= 220 && /[\u0600-\u06FF]/.test(t) && !/[A-Za-z]/.test(t) && t.replace(EMOJI, "") === t;
 }
 
+// Lenient on length: the lines are trimmed to size afterwards, so a slightly long answer is still usable.
 const PostSchema = z.object({
-  headline: z.string().trim().min(10).max(200),
-  items: z.array(z.object({ name: z.string().trim().min(1).max(40), point: z.string().trim().min(5).max(140) })).min(1).max(3),
-  arabic: z.string().trim().max(300)
+  headline: z.string().trim().min(5),
+  items: z.array(z.object({ name: z.string().trim().min(1), point: z.string().trim().min(1) })).min(1),
+  arabic: z.string().trim().default("")
 });
 type PostParts = z.infer<typeof PostSchema>;
 
@@ -178,7 +179,8 @@ async function writeParts(ai: AiRunner, stories: { title: string; source: string
       { role: "user", content: JSON.stringify({ takeaway_en: takeawayEn, takeaway_ar: takeawayAr, stories }) }
     ],
     temperature: 0.4,
-    max_completion_tokens: 1500
+    // Room for the model's reasoning as well as the JSON (the blog intro uses the same budget).
+    max_completion_tokens: 4000
   };
   let result: unknown;
   try {
@@ -193,6 +195,8 @@ export interface DailyPost {
   day: string; title: string; url: string; commentary: string; stories: number;
   /** "ai" = AI-written lines; "fallback" = built from stored data because the AI step failed or broke a rule. */
   source: "ai" | "fallback"; arabicIncluded: boolean;
+  /** Why the AI step was not used (shown in /linkedin/preview). */
+  aiError?: string;
 }
 
 /**
@@ -219,14 +223,19 @@ export async function buildDailyPost(db: Queryable, table: string, day: string, 
   const stories = top.map((a) => ({ title: a.title, source: a.source_name, why: a.why_it_matters_en || a.summary_en || a.description }));
 
   let parts: PostParts | null = null;
-  if (ai) {
+  let aiError: string | undefined = ai ? undefined : "Workers AI not available";
+  // Two tries: the model occasionally returns malformed or truncated JSON.
+  for (let attempt = 0; ai && !parts && attempt < 2; attempt++) {
     try {
       const p = await writeParts(ai, stories, intro?.takeaway_en ?? "", intro?.takeaway_ar ?? "");
-      if (p.items.length === top.length) parts = p;
+      if (p.items.length >= top.length) parts = { ...p, items: p.items.slice(0, top.length) };
+      else aiError = `AI returned ${p.items.length} of ${top.length} story lines`;
     } catch (error) {
-      console.warn("[ProductPulse linkedin] AI post text failed; using stored text", error instanceof Error ? error.message : error);
+      aiError = String(error instanceof Error ? error.message : error).slice(0, 300);
     }
   }
+  if (parts) aiError = undefined;
+  else if (aiError) console.warn("[ProductPulse linkedin] AI post text failed; using stored text:", aiError);
   const source: DailyPost["source"] = parts ? "ai" : "fallback";
   const headline = clean(parts?.headline || intro?.takeaway_en || intro?.intro_en?.split(/(?<=\.)\s/)[0] || "Yesterday's top AI and product stories for PMs in MENA.");
   const items = parts
@@ -245,7 +254,7 @@ export async function buildDailyPost(db: Queryable, table: string, day: string, 
     `${littleText("Full briefing in English and Arabic:")} ${url}`,
     [hashtag("ProductManagement"), hashtag("AI"), hashtag("MENA")].join(" ")
   ].join("\n");
-  return { day, title, url, commentary: commentary.slice(0, MAX_CHARS), stories: articles.length, source, arabicIncluded: Boolean(arabic) };
+  return { day, title, url, commentary: commentary.slice(0, MAX_CHARS), stories: articles.length, source, arabicIncluded: Boolean(arabic), ...(aiError ? { aiError } : {}) };
 }
 
 // ---------- posting ----------
