@@ -11,7 +11,7 @@ import {
 } from "../src/blog.js";
 import { SOURCES } from "../src/sources.js";
 import {
-  completeConnection, connectUrl, keyMatches, linkedInConfigured, linkedInStatus, postDailyToLinkedIn, type LinkedInEnv
+  completeConnection, connectUrl, credentialCheck, keyMatches, linkedInConfigured, linkedInStatus, postDailyToLinkedIn, type LinkedInEnv
 } from "../src/linkedin.js";
 
 interface Env extends LinkedInEnv {
@@ -256,7 +256,9 @@ async function linkedin(request: Request, env: Env): Promise<Response> {
     // Failures are recorded as job "linkedin-connect" in /api/enrichment → lastRuns (no secrets in the message).
     const fail = async (message: string) => {
       console.error("[ProductPulse linkedin-connect]", message);
-      await withDatabase(env, (c) => recordRun(c, "linkedin-connect", false, { error: message.slice(0, 300) })).catch(() => undefined);
+      // Lengths and fingerprints only (never the values), to compare with the LinkedIn app's credentials.
+      const credentials = /client authentication/i.test(message) ? await credentialCheck(env) : undefined;
+      await withDatabase(env, (c) => recordRun(c, "linkedin-connect", false, { error: message.slice(0, 300), ...(credentials ? { credentials } : {}) })).catch(() => undefined);
       return page("LinkedIn not connected", escapeHtml(message), 400);
     };
     if (url.searchParams.get("error")) {
