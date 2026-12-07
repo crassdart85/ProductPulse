@@ -24,8 +24,8 @@ interface Env extends LinkedInEnv {
 
 /** Must match the ingestion schedule in wrangler.jsonc; every other schedule runs enrichment. */
 const INGEST_CRON = "7,22,37,52 * * * *";
-/** Must match the LinkedIn schedule in wrangler.jsonc: 07:05 UTC = 09:05 Cairo (winter) / 10:05 Riyadh. */
-const LINKEDIN_CRON = "5 7 * * *";
+/** Must match the LinkedIn schedule in wrangler.jsonc: 07:30 UTC = 09:30 Cairo (winter) / 10:30 Riyadh. */
+const LINKEDIN_CRON = "30 7 * * *";
 
 interface ScheduledContext {
   waitUntil(promise: Promise<unknown>): void;

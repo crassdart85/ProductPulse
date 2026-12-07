@@ -16,10 +16,10 @@
   },
   // Workers AI enriches stored articles (Arabic, analysis, tags) on the free daily allocation.
   "ai": { "binding": "AI" },
-  // "*/15" = AI enrichment; "7,22,37,52" = RSS ingestion; "5 7" = daily LinkedIn post at 09:05 Cairo
+  // "*/15" = AI enrichment; "7,22,37,52" = RSS ingestion; "30 7" = daily LinkedIn post at 09:30 Cairo
   // (winter time). Must match INGEST_CRON / LINKEDIN_CRON in worker/index.ts.
   // LinkedIn secrets (wrangler secret put): LINKEDIN_CLIENT_ID, LINKEDIN_CLIENT_SECRET, LINKEDIN_ADMIN_KEY.
-  "triggers": { "crons": ["*/15 * * * *", "7,22,37,52 * * * *", "5 7 * * *"] },
+  "triggers": { "crons": ["*/15 * * * *", "7,22,37,52 * * * *", "30 7 * * *"] },
   "vars": { "ENRICH_BATCH_SIZE": "6", "INGEST_LIMIT_PER_SOURCE": "20" },
   // Keep variables added in the Cloudflare dashboard (e.g. LINKEDIN_*) when deploying.
   // Secrets (type "Secret") are always kept; plain-text dashboard variables are not without this.

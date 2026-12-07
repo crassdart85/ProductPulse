@@ -166,7 +166,7 @@ Once deployed, register `https://<worker-url>/mcp` as the app's MCP server URL. 
 
 ### Daily LinkedIn post
 
-The Worker posts yesterday's briefing to the owner's personal LinkedIn profile every day at 07:05 UTC (`src/linkedin.ts`). One-time setup:
+The Worker posts yesterday's briefing to the owner's personal LinkedIn profile every day at 07:30 UTC (09:30 Cairo) (`src/linkedin.ts`). One-time setup:
 
 1. At https://www.linkedin.com/developers/apps create an app (it must be linked to a LinkedIn Page; any page you admin works). Under **Products**, add **Sign In with LinkedIn using OpenID Connect** and **Share on LinkedIn**.
 2. Under **Auth → Authorized redirect URLs**, add `https://productpulse.crassdart.workers.dev/linkedin/callback`.
