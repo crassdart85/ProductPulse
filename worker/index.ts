@@ -231,7 +231,7 @@ async function runLinkedIn(env: Env): Promise<void> {
   }
   await withDatabase(env, async (client) => {
     try {
-      const result = await postDailyToLinkedIn(client, env, TABLE);
+      const result = await postDailyToLinkedIn(client, env, TABLE, { ai: env.AI });
       console.log("[ProductPulse linkedin]", JSON.stringify(result));
       await recordRun(client, "linkedin", result.status !== "skipped" || /already posted|no analysed/.test(result.reason), result);
     } catch (error) {
@@ -275,11 +275,11 @@ async function linkedin(request: Request, env: Env): Promise<Response> {
     return json(await withDatabase(env, (c) => linkedInStatus(c)));
   }
   if (url.pathname === "/linkedin/preview" && request.method === "GET") {
-    return json(await withDatabase(env, (c) => postDailyToLinkedIn(c, env, TABLE, { day, dryRun: true })));
+    return json(await withDatabase(env, (c) => postDailyToLinkedIn(c, env, TABLE, { day, dryRun: true, ai: env.AI })));
   }
   if (url.pathname === "/linkedin/post" && request.method === "POST") {
     const force = url.searchParams.get("force") === "1";
-    return json(await withDatabase(env, (c) => postDailyToLinkedIn(c, env, TABLE, { day, force })));
+    return json(await withDatabase(env, (c) => postDailyToLinkedIn(c, env, TABLE, { day, force, ai: env.AI })));
   }
   return json({ error: "Not found" }, 404);
 }

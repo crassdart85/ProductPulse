@@ -1,5 +1,7 @@
 import { addDays, articlesForDay, formatDay, getIntro, riyadhToday } from "./blog.js";
+import * as z from "zod/v4";
 import type { Queryable } from "./articles.js";
+import { ENRICH_MODEL, extractJson, responseText, type AiRunner } from "./enrich.js";
 
 /**
  * Daily LinkedIn post to the owner's personal profile.
@@ -18,7 +20,6 @@ const USERINFO_URL = "https://api.linkedin.com/v2/userinfo";
 const POSTS_URL = "https://api.linkedin.com/rest/posts";
 const SCOPES = "openid profile w_member_social";
 const MAX_CHARS = 3000;
-const MAX_STORIES = 5;
 
 export interface LinkedInEnv {
   LINKEDIN_CLIENT_ID?: string;
@@ -145,34 +146,106 @@ export function littleText(value: string): string {
 }
 
 const hashtag = (tag: string) => `{hashtag|\\#|${tag}}`;
-const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
+const EMOJI = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u200D\uFE0F]/gu;
+/** One line, no emoji or icons. */
+const clean = (s: string) => s.replace(EMOJI, "").replace(/\s+/g, " ").trim();
+const words = (s: string, max: number) => { const w = clean(s).split(" "); return w.length <= max ? w.join(" ") : `${w.slice(0, max).join(" ")}…`; };
 
-export interface DailyPost { day: string; title: string; url: string; commentary: string; stories: number }
+/** The owner's rule for the Arabic line: Egyptian Arabic only — no Latin letters, no emoji/icons. */
+export function arabicLineOk(line: string): boolean {
+  const t = line.trim();
+  return t.length >= 10 && t.length <= 220 && /[\u0600-\u06FF]/.test(t) && !/[A-Za-z]/.test(t) && t.replace(EMOJI, "") === t;
+}
 
-/** Builds the post for one completed day; null when the day has no analysed stories. */
-export async function buildDailyPost(db: Queryable, table: string, day: string): Promise<DailyPost | null> {
+const PostSchema = z.object({
+  headline: z.string().trim().min(10).max(200),
+  items: z.array(z.object({ name: z.string().trim().min(1).max(40), point: z.string().trim().min(5).max(140) })).min(1).max(3),
+  arabic: z.string().trim().max(300)
+});
+type PostParts = z.infer<typeof PostSchema>;
+
+const POST_PROMPT = `You write a short daily LinkedIn post for product managers in MENA, from the stories and takeaway given.
+Return only JSON: {"headline": string, "items": [{"name": string, "point": string}], "arabic": string}.
+- "headline": one punchy English sentence (max 18 words) that states the day's lesson for PMs, based on the takeaway. No hashtags, no emoji.
+- "items": one per story given, same order. "name" = the product, company or topic in 1-4 words. "point" = max 12 English words: what it means for PMs. Use only facts in the input. No emoji.
+- "arabic": ONE sentence (max 25 words) in Egyptian colloquial Arabic (عامية مصرية), friendly and direct, giving the day's practical advice for PMs.
+  Write it ONLY in Arabic letters: no English words, no Latin letters at all. Write any product or company name in Arabic letters (e.g. سبوتيفاي، أوبن إيه آي). Say الذكاء الاصطناعي, never AI. No emoji, no symbols, no hashtags.`;
+
+async function writeParts(ai: AiRunner, stories: { title: string; source: string; why: string }[], takeawayEn: string, takeawayAr: string): Promise<PostParts> {
+  const input = {
+    messages: [
+      { role: "system", content: POST_PROMPT },
+      { role: "user", content: JSON.stringify({ takeaway_en: takeawayEn, takeaway_ar: takeawayAr, stories }) }
+    ],
+    temperature: 0.4,
+    max_completion_tokens: 1500
+  };
+  let result: unknown;
+  try {
+    result = await ai.run(ENRICH_MODEL, { ...input, response_format: { type: "json_object" } });
+  } catch {
+    result = await ai.run(ENRICH_MODEL, input);
+  }
+  return PostSchema.parse(extractJson(responseText(result)));
+}
+
+export interface DailyPost {
+  day: string; title: string; url: string; commentary: string; stories: number;
+  /** "ai" = AI-written lines; "fallback" = built from stored data because the AI step failed or broke a rule. */
+  source: "ai" | "fallback"; arabicIncluded: boolean;
+}
+
+/**
+ * Builds the post for one completed day; null when the day has no analysed stories.
+ *
+ *   <one-line lesson>
+ *
+ *   Yesterday's signals for PMs:
+ *   - Name: what it means
+ *   (×3)
+ *
+ *   الخلاصة: <one Egyptian-Arabic sentence>
+ *
+ *   Full briefing in English and Arabic: <link>
+ *   #ProductManagement #AI #MENA
+ */
+export async function buildDailyPost(db: Queryable, table: string, day: string, ai?: AiRunner): Promise<DailyPost | null> {
   const articles = (await articlesForDay(db, table, day)).filter((a) => a.enriched).slice(0, 8);
   if (!articles.length) return null;
   const intro = await getIntro(db, day);
   const url = `${SITE}/blog/${day}`;
   const title = `ProductPulse Daily: ${formatDay(addDays(day, 1), "en")}`;
+  const top = articles.slice(0, 3);
+  const stories = top.map((a) => ({ title: a.title, source: a.source_name, why: a.why_it_matters_en || a.summary_en || a.description }));
 
-  const head = [littleText(title), "", intro?.intro_en ? littleText(oneLine(intro.intro_en)) : "", ""];
-  const tail = [
-    intro?.takeaway_en ? `${littleText("PM takeaway:")} ${littleText(oneLine(intro.takeaway_en))}\n` : "",
-    `${littleText("Full briefing in English and Arabic (العربية):")} ${url}`,
-    "",
-    [hashtag("ProductManagement"), hashtag("AI"), hashtag("MENA")].join(" ")
-  ];
-  const lines = [littleText("Yesterday's top stories for PMs:")];
-  for (const a of articles.slice(0, MAX_STORIES)) {
-    const line = `• ${littleText(oneLine(a.title))} ${littleText(`(${a.source_name})`)}`;
-    const candidate = [...head, ...lines, line, "", ...tail].filter((l, i, all) => !(l === "" && all[i - 1] === "")).join("\n");
-    if (candidate.length > MAX_CHARS) break;
-    lines.push(line);
+  let parts: PostParts | null = null;
+  if (ai) {
+    try {
+      const p = await writeParts(ai, stories, intro?.takeaway_en ?? "", intro?.takeaway_ar ?? "");
+      if (p.items.length === top.length) parts = p;
+    } catch (error) {
+      console.warn("[ProductPulse linkedin] AI post text failed; using stored text", error instanceof Error ? error.message : error);
+    }
   }
-  const commentary = [...head, ...lines, "", ...tail].join("\n").replace(/\n{3,}/g, "\n\n").trim();
-  return { day, title, url, commentary: commentary.slice(0, MAX_CHARS), stories: articles.length };
+  const source: DailyPost["source"] = parts ? "ai" : "fallback";
+  const headline = clean(parts?.headline || intro?.takeaway_en || intro?.intro_en?.split(/(?<=\.)\s/)[0] || "Yesterday's top AI and product stories for PMs in MENA.");
+  const items = parts
+    ? parts.items.map((i) => `- ${littleText(words(i.name, 4))}: ${littleText(words(i.point, 14))}`)
+    : top.map((a) => `- ${littleText(words(a.title, 14))} ${littleText(`(${a.source_name})`)}`);
+  // Arabic line: AI-written Egyptian Arabic if it passes the rule, else the stored takeaway if that passes, else none.
+  const arabic = [parts?.arabic, intro?.takeaway_ar].map((s) => clean(s ?? "")).find(arabicLineOk) ?? "";
+
+  const commentary = [
+    littleText(headline),
+    "",
+    littleText("Yesterday's signals for PMs:"),
+    ...items,
+    "",
+    ...(arabic ? [`${littleText("الخلاصة:")} ${littleText(arabic)}`, ""] : []),
+    `${littleText("Full briefing in English and Arabic:")} ${url}`,
+    [hashtag("ProductManagement"), hashtag("AI"), hashtag("MENA")].join(" ")
+  ].join("\n");
+  return { day, title, url, commentary: commentary.slice(0, MAX_CHARS), stories: articles.length, source, arabicIncluded: Boolean(arabic) };
 }
 
 // ---------- posting ----------
@@ -228,12 +301,12 @@ export type PostResult =
  * in linkedin_posts is skipped. `dryRun` returns the text without posting.
  */
 export async function postDailyToLinkedIn(
-  db: Queryable, env: LinkedInEnv, table: string, opts: { day?: string; dryRun?: boolean; force?: boolean } = {}
+  db: Queryable, env: LinkedInEnv, table: string, opts: { day?: string; dryRun?: boolean; force?: boolean; ai?: AiRunner } = {}
 ): Promise<PostResult | { status: "preview"; post: DailyPost | null }> {
   const day = opts.day ?? addDays(riyadhToday(), -1);
-  const post = await buildDailyPost(db, table, day);
+  if (!opts.dryRun && env.LINKEDIN_ENABLED === "false" && !opts.force) return { status: "skipped", day, reason: "disabled (LINKEDIN_ENABLED=false)" };
+  const post = await buildDailyPost(db, table, day, opts.ai);
   if (opts.dryRun) return { status: "preview", post };
-  if (env.LINKEDIN_ENABLED === "false" && !opts.force) return { status: "skipped", day, reason: "disabled (LINKEDIN_ENABLED=false)" };
   if (!post) return { status: "skipped", day, reason: "no analysed stories for this day" };
 
   const auth = await getAuth(db);
