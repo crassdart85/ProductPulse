@@ -21,6 +21,9 @@
   // LinkedIn secrets (wrangler secret put): LINKEDIN_CLIENT_ID, LINKEDIN_CLIENT_SECRET, LINKEDIN_ADMIN_KEY.
   "triggers": { "crons": ["*/15 * * * *", "7,22,37,52 * * * *", "5 7 * * *"] },
   "vars": { "ENRICH_BATCH_SIZE": "6", "INGEST_LIMIT_PER_SOURCE": "20" },
+  // Keep variables added in the Cloudflare dashboard (e.g. LINKEDIN_*) when deploying.
+  // Secrets (type "Secret") are always kept; plain-text dashboard variables are not without this.
+  "keep_vars": true,
   "hyperdrive": [
     {
       "binding": "HYPERDRIVE",
