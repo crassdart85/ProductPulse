@@ -68,10 +68,11 @@ The repository's source configuration distinguishes active RSS candidates from s
 - SVPG
 - First Round Review
 - GitHub Trending
-- EnterpriseAM
 - Wamda
 - MAGNiTT
 - Disrupt Africa
+
+EnterpriseAM was enabled in December 2026 through its public RSS feeds for the Egypt edition and the AI + Innovation (MENA) edition, so Egypt and MENA coverage now comes in alongside the global sources.
 
 These additional candidates should not be described as monitored until their feed/API/access method has been implemented and tested. Some may require an API, newsletter adapter, or other permitted integration rather than a simple RSS URL.
 

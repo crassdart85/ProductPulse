@@ -18,7 +18,8 @@ export const SOURCES: SourceDefinition[] = [
   { id: "svpg", name: "SVPG", region: "global", category: "product", feedUrl: null, homepage: "https://www.svpg.com/articles/", enabled: false },
   { id: "firstround", name: "First Round Review", region: "global", category: "product", feedUrl: null, homepage: "https://review.firstround.com/", enabled: false },
   { id: "github-trending", name: "GitHub Trending", region: "global", category: "technology", feedUrl: null, homepage: "https://github.com/trending", enabled: false, notes: "Use GitHub API/search rather than page scraping." },
-  { id: "enterpriseam", name: "EnterpriseAM", region: "egypt", category: "startup", feedUrl: null, homepage: "https://enterpriseam.com/", enabled: false },
+  { id: "enterpriseam", name: "EnterpriseAM", region: "egypt", category: "startup", feedUrl: "https://enterpriseam.com/egypt/feed/", homepage: "https://enterpriseam.com/egypt/", enabled: true, notes: "Public WordPress RSS of the Egypt edition; free, ad-supported. Store the teaser only and link back." },
+  { id: "enterpriseam-ai", name: "EnterpriseAM AI + Innovation", region: "mena", category: "ai", feedUrl: "https://enterpriseam.com/ai/feed/", homepage: "https://enterpriseam.com/ai/", enabled: true, notes: "Public WordPress RSS of the MENA AI edition; free, ad-supported. Store the teaser only and link back." },
   { id: "wamda", name: "Wamda", region: "mena", category: "startup", feedUrl: null, homepage: "https://www.wamda.com/", enabled: false },
   { id: "magnitt", name: "MAGNiTT", region: "mena", category: "startup", feedUrl: null, homepage: "https://magnitt.com/", enabled: false },
   { id: "disrupt-africa", name: "Disrupt Africa", region: "mena", category: "startup", feedUrl: null, homepage: "https://disruptafrica.com/", enabled: false }

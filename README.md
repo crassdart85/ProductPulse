@@ -221,13 +221,15 @@ The app includes an MCP Apps dashboard resource. After deployment, connect the M
 - Hugging Face Blog
 - MIT Technology Review
 - Simon Willison
+- EnterpriseAM (Egypt edition)
+- EnterpriseAM AI + Innovation (MENA)
 
 **Adapter candidates** (listed but not actively ingested yet):
 
 - Product Hunt, OpenAI, Google DeepMind
 - Lenny's Newsletter, Mind the Product, SVPG, First Round Review
 - GitHub Trending
-- EnterpriseAM, Wamda, MAGNiTT, Disrupt Africa
+- Wamda, MAGNiTT, Disrupt Africa
 
 Sources without a verified RSS feed remain disabled. Add official API, newsletter, or approved feed adapters before marking them active. Respect publisher terms, robots policies, rate limits, and copyright; retain original links and store concise analysis rather than republishing full articles.
 
