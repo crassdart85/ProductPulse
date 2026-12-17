@@ -15,7 +15,20 @@ export interface AiRunner {
   run(model: string, input: Record<string, unknown>): Promise<unknown>;
 }
 
-const text = (max: number) => z.string().trim().max(max * 2).transform((s) => s.slice(0, max)).catch("");
+/**
+ * True for text that is a template stand-in rather than real analysis: "...", "…", "N/A", "TBD", "string", etc.
+ * Reasoning models sometimes sketch the JSON shape with such values before answering, and that sketch can be
+ * picked up as the answer; treating it as empty makes the article fail and be retried instead of published.
+ */
+export function isPlaceholder(value: unknown): boolean {
+  if (typeof value !== "string") return true;
+  const s = value.trim();
+  if (/^[\s.…·_\-–—?*]*$/u.test(s)) return true;
+  return /^(?:<[^>]*>|\[[^\]]*\]|n\/?a|tbd|todo|placeholder|string|text|null|undefined|lorem ipsum.*)\.?$/i.test(s);
+}
+
+const text = (max: number) => z.string().trim().max(max * 2)
+  .transform((s) => (isPlaceholder(s) ? "" : s.slice(0, max))).catch("");
 
 export const EnrichmentSchema = z.object({
   summary_en: text(600),
@@ -150,8 +163,9 @@ export async function enrichOne(
     throw new Error(`${error instanceof Error ? error.message : error} (${describeResult(result)})`);
   }
   const parsed = EnrichmentSchema.parse(json);
-  if (!parsed.summary_ar || !parsed.why_it_matters_en) {
-    throw new Error("Model output missing required fields");
+  const missing = (["summary_ar", "why_it_matters_en", "why_it_matters_ar"] as const).filter((k) => !parsed[k]);
+  if (missing.length) {
+    throw new Error(`Model output missing or placeholder fields: ${missing.join(", ")} (${describeResult(result)})`);
   }
   return parsed;
 }
@@ -199,6 +213,25 @@ export async function ensureEnrichmentColumns(db: Queryable, table: string): Pro
     WHERE "enriched_at" IS NULL AND "why_it_matters_en" LIKE 'AI enrichment is not configured%'`);
 }
 
+const ANALYSIS_FIELDS = [
+  "summary_en", "summary_ar", "why_it_matters_en", "why_it_matters_ar", "product_opportunity_en", "product_opportunity_ar"
+] as const;
+/** SQL twin of the dots/ellipsis part of isPlaceholder (the common case seen in stored rows). */
+const PLACEHOLDER_SQL = `'^[[:space:].…·_?*–—-]+$'`;
+
+/**
+ * Articles saved before the placeholder check can hold "..." as their analysis. Blank those fields and
+ * put the article back in the enrichment queue with fresh attempts. Cheap no-op once nothing matches.
+ */
+export async function requeuePlaceholderRows(db: Queryable, table: string): Promise<void> {
+  const t = assertTableName(table);
+  const blanks = ANALYSIS_FIELDS.map((f) => `"${f}" = CASE WHEN "${f}" ~ ${PLACEHOLDER_SQL} THEN '' ELSE "${f}" END`);
+  const any = ANALYSIS_FIELDS.map((f) => `"${f}" ~ ${PLACEHOLDER_SQL}`).join(" OR ");
+  await db.query(`UPDATE "${t}" SET ${blanks.join(", ")},
+      enriched_at = NULL, enrich_attempts = 0, enrich_error = 'requeued: placeholder analysis'
+    WHERE ${any}`);
+}
+
 /** Errors that mean "Workers AI is unavailable right now", not "this article is bad". */
 export function isCapacityError(message: string): boolean {
   return /neurons?\b|daily (free )?allocation|quota|\b4006\b|\b429\b|rate.?limit|too many requests|capacity/i.test(message);
@@ -212,6 +245,7 @@ export async function enrichPending(
 ): Promise<EnrichRunResult> {
   const t = assertTableName(table);
   await ensureEnrichmentColumns(db, t);
+  await requeuePlaceholderRows(db, t);
   const { rows } = await db.query(
     `SELECT id, title, description, source_name, category, tags FROM "${t}"
      WHERE "enriched_at" IS NULL AND "enrich_attempts" < $1

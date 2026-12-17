@@ -1,6 +1,6 @@
 import * as z from "zod/v4";
 import { alsoCoveredSql, assertTableName, coverageBySource, LEAD_ORDER, STORY_KEY, type Queryable } from "./articles.js";
-import { ENRICH_MODEL, ensureEnrichmentColumns, extractJson, isCapacityError, responseText, type AiRunner } from "./enrich.js";
+import { ENRICH_MODEL, ensureEnrichmentColumns, extractJson, isCapacityError, isPlaceholder, responseText, type AiRunner } from "./enrich.js";
 import type { Article } from "./types.js";
 
 /**
@@ -231,11 +231,26 @@ export function formatDay(day: string, lang: Lang, withWeekday = true): string {
   }).format(new Date(`${day}T00:00:00Z`));
 }
 
+/** A field's text, or "" when it is empty or a template placeholder such as "...". */
+function real(value: unknown): string {
+  return isPlaceholder(value) ? "" : (value as string);
+}
+
 function pick(a: BlogArticle, base: "summary" | "why_it_matters" | "product_opportunity", lang: Lang): string {
-  const own = a[`${base}_${lang}` as keyof BlogArticle] as string;
+  const own = real(a[`${base}_${lang}` as keyof BlogArticle]);
   if (own) return own;
   if (lang === "ar") return ""; // never show English analysis under Arabic labels
-  return base === "summary" ? (a.summary_en || a.description) : "";
+  return base === "summary" ? (real(a.summary_en) || real(a.description)) : "";
+}
+
+/**
+ * Whether a story is fit for the emailed Substack digest: enriched, with a real summary and
+ * "why it matters" in both English and Arabic. Stories that fail this are left out of the digest.
+ */
+export function hasCompleteAnalysis(a: BlogArticle): boolean {
+  return a.enriched
+    && !!(real(a.summary_en) || real(a.description)) && !!real(a.summary_ar)
+    && !!real(a.why_it_matters_en) && !!real(a.why_it_matters_ar);
 }
 
 function clip(text: string, max: number): string {
@@ -246,7 +261,7 @@ function clip(text: string, max: number): string {
 
 function articleHtml(a: BlogArticle, lang: Lang, forEmail = false): string {
   const w = WORDS[lang];
-  const summary = clip(pick(a, "summary", lang) || a.description, 320);
+  const summary = clip(pick(a, "summary", lang) || real(a.description), 320);
   const why = pick(a, "why_it_matters", lang);
   const opp = pick(a, "product_opportunity", lang);
   const tags = (a.tags ?? []).slice(0, 4);
