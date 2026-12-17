@@ -1,4 +1,4 @@
-import { addDays, articlesForDay, formatDay, getIntro, riyadhToday } from "./blog.js";
+import { addDays, articlesForDay, formatDay, getIntro, hasCompleteAnalysis, riyadhToday } from "./blog.js";
 import * as z from "zod/v4";
 import type { Queryable } from "./articles.js";
 import { ENRICH_MODEL, extractJson, responseText, type AiRunner } from "./enrich.js";
@@ -233,7 +233,8 @@ export interface DailyPost {
  *   #ProductManagement #AI #MENA
  */
 export async function buildDailyPost(db: Queryable, table: string, day: string, ai?: AiRunner): Promise<DailyPost | null> {
-  const articles = (await articlesForDay(db, table, day)).filter((a) => a.enriched).slice(0, 8);
+  // Same rule as the Substack digest: no story with blank or "..." analysis.
+  const articles = (await articlesForDay(db, table, day)).filter(hasCompleteAnalysis).slice(0, 8);
   if (!articles.length) return null;
   const intro = await getIntro(db, day);
   const url = `${SITE}/blog/${day}`;
