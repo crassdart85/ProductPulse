@@ -6,7 +6,7 @@ import { enrichmentStatus, enrichPending, type AiRunner } from "../src/enrich.js
 import { ingestSources } from "../src/feeds.js";
 import { assignStories } from "../src/stories.js";
 import {
-  addDays, articlesForDay, articlesForWeek, generateRecentIntros, getIntro, isDay, listDays,
+  addDays, articlesForDay, articlesForWeek, generateRecentIntros, getIntro, hasCompleteAnalysis, isDay, listDays,
   renderFeed, renderIndex, renderPost, renderWeekly, riyadhToday, type Lang
 } from "../src/blog.js";
 import { SOURCES } from "../src/sources.js";
@@ -185,7 +185,8 @@ async function blog(request: Request, env: Env): Promise<Response | null> {
   if (path === "/blog/weekly") {
     const end = riyadhToday();
     const weeklyLang = url.searchParams.get("lang") === "both" ? "both" : lang;
-    return html(renderWeekly(end, await withDatabase(env, (c) => articlesForWeek(c, TABLE, end)), weeklyLang));
+    return html(renderWeekly(end, await withDatabase(env, async (c) =>
+      (await articlesForWeek(c, TABLE, end, 16)).filter(hasCompleteAnalysis).slice(0, 8)), weeklyLang));
   }
   if (path === "/blog/feed.xml") {
     const xml = await withDatabase(env, async (c) => {
@@ -205,7 +206,8 @@ async function blog(request: Request, env: Env): Promise<Response | null> {
     if (!isDay(day)) return null;
     const pasteLang = url.searchParams.get("lang") === "both" ? "both" : lang;
     const { articles, intro } = await withDatabase(env, async (c) => ({
-      articles: (await articlesForDay(c, TABLE, day)).filter((a) => a.enriched).slice(0, 8),
+      // Only stories with real EN + AR analysis: a story with blank or "..." fields never reaches the email.
+      articles: (await articlesForDay(c, TABLE, day)).filter(hasCompleteAnalysis).slice(0, 8),
       intro: await getIntro(c, day)
     }));
     return html(renderWeekly(day, articles, pasteLang, "daily", intro), 300);
