@@ -40,8 +40,11 @@ export function toSqlite(sql: string): string {
 
 /** Columns stored as JSON text on D1 that callers expect as arrays/objects. */
 const JSON_COLUMNS = new Set(["tags", "also_covered", "summary"]);
-/** Columns stored as 0/1 on D1 that callers expect as booleans. */
-const BOOLEAN_COLUMNS = new Set(["enriched", "ok"]);
+/**
+ * Columns stored as 0/1 on D1 that callers expect as booleans, with a column that marks the row kind
+ * ("enriched" is a flag on article rows but a count in status queries).
+ */
+const BOOLEAN_COLUMNS = new Map([["enriched", "url"], ["ok", "job"]]);
 
 function toParam(value: unknown): unknown {
   if (value === undefined) return null;
@@ -60,7 +63,7 @@ function fromRow(row: Record<string, unknown>): Record<string, unknown> {
       } catch {
         // leave as text
       }
-    } else if (BOOLEAN_COLUMNS.has(key) && (value === 0 || value === 1)) {
+    } else if (BOOLEAN_COLUMNS.has(key) && BOOLEAN_COLUMNS.get(key)! in row && (value === 0 || value === 1)) {
       row[key] = value === 1;
     }
   }

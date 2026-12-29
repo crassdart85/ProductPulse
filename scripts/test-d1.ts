@@ -121,6 +121,7 @@ assert.equal(runs[1]!.summary.error, "x", "summary parsed from JSON");
 const status = await enrichmentStatus(db, T) as { total: number; enriched: number; tagged: number };
 assert.equal(Number(status.total), articles.length);
 assert.equal(Number(status.tagged), articles.length);
+assert.equal(status.enriched, articles.length, "a count named enriched stays a number");
 
 // Substack post content, built from the same data.
 const post = await buildDailySubstackPost(db, T, "2026-12-29");
