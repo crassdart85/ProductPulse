@@ -20,7 +20,17 @@
   // (winter time). Must match INGEST_CRON / LINKEDIN_CRON in worker/index.ts.
   // LinkedIn secrets (wrangler secret put): LINKEDIN_CLIENT_ID, LINKEDIN_CLIENT_SECRET, LINKEDIN_ADMIN_KEY.
   "triggers": { "crons": ["*/15 * * * *", "7,22,37,52 * * * *", "30 7 * * *"] },
-  "vars": { "ENRICH_BATCH_SIZE": "6", "INGEST_LIMIT_PER_SOURCE": "20" },
+  // The 07:00 UTC run of "*/15" also publishes the daily Substack post (09:00 Cairo winter / 10:00 Riyadh)
+  // when SUBSTACK_ENABLED is "true". Secret (wrangler secret put or dashboard): SUBSTACK_COOKIE.
+  // DB_PRIMARY: "neon", "d1" (Cloudflare D1 stand-in while Neon is out of its monthly compute) or "auto"
+  // (Neon, falling back to D1). Without a d1_databases binding named DB it always uses Neon.
+  "vars": {
+    "ENRICH_BATCH_SIZE": "6",
+    "INGEST_LIMIT_PER_SOURCE": "20",
+    "DB_PRIMARY": "d1",
+    "SUBSTACK_PUBLICATION": "productpulsemena",
+    "SUBSTACK_ENABLED": "false"
+  },
   // Keep variables added in the Cloudflare dashboard (e.g. LINKEDIN_*) when deploying.
   // Secrets (type "Secret") are always kept; plain-text dashboard variables are not without this.
   "keep_vars": true,

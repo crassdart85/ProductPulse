@@ -2,6 +2,7 @@ import { addDays, articlesForDay, formatDay, getIntro, hasCompleteAnalysis, riya
 import * as z from "zod/v4";
 import type { Queryable } from "./articles.js";
 import { ENRICH_MODEL, extractJson, responseText, type AiRunner } from "./enrich.js";
+import { isSqlite } from "./d1.js";
 
 /**
  * Daily LinkedIn post to the owner's personal profile.
@@ -40,6 +41,7 @@ const redirectUri = (origin: string) => `${origin}/linkedin/callback`;
 // ---------- storage ----------
 
 async function ensureTables(db: Queryable): Promise<void> {
+  if (isSqlite(db)) return; // created with the rest of the D1 schema (src/d1.ts)
   await db.query(`CREATE TABLE IF NOT EXISTS linkedin_auth (
     id int PRIMARY KEY DEFAULT 1 CHECK (id = 1),
     access_token text NOT NULL, person_urn text NOT NULL, name text,
@@ -149,7 +151,7 @@ export async function completeConnection(db: Queryable, env: LinkedInEnv, origin
   await ensureTables(db);
   await db.query(
     `INSERT INTO linkedin_auth (id, access_token, person_urn, name, expires_at, connected_at)
-     VALUES (1, $1, $2, $3, now() + make_interval(secs => $4), now())
+     VALUES (1, $1, $2, $3, ${isSqlite(db) ? "strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+' || $4 || ' seconds')" : "now() + make_interval(secs => $4)"}, now())
      ON CONFLICT (id) DO UPDATE SET access_token = EXCLUDED.access_token, person_urn = EXCLUDED.person_urn,
        name = EXCLUDED.name, expires_at = EXCLUDED.expires_at, connected_at = now()`,
     [token.access_token, `urn:li:person:${me.sub}`, me.name ?? null, token.expires_in ?? 60 * 86_400]

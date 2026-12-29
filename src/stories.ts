@@ -1,6 +1,7 @@
 import * as z from "zod/v4";
 import { assertTableName, STORY_KEY, type Queryable } from "./articles.js";
 import { describeResult, ensureEnrichmentColumns, extractJson, isCapacityError, responseText, type AiRunner } from "./enrich.js";
+import { isSqlite } from "./d1.js";
 
 /**
  * Story de-duplication. Articles about the same specific news event (from one source or several)
@@ -55,14 +56,28 @@ export async function assignStories(db: Queryable, ai: AiRunner, table: string, 
   if (fresh.length === 0) return { considered: 0, grouped: 0 };
 
   const ids = fresh.map((f) => f.id);
-  const earlier = (await db.query(
-    `SELECT id, ${STORY_KEY} AS story_key, title, source_name, summary_en FROM "${t}"
-     WHERE story_id IS NOT NULL AND id <> ALL($1::uuid[])
-       AND published_at >= (SELECT min(published_at) FROM "${t}" WHERE id = ANY($1::uuid[])) - interval '3 days'
-       AND published_at <= (SELECT max(published_at) FROM "${t}" WHERE id = ANY($1::uuid[])) + interval '1 day'
-     ORDER BY published_at DESC LIMIT 40`,
-    [ids]
-  )).rows as Candidate[];
+  const earlier = (isSqlite(db)
+    ? await (() => {
+      // SQLite (D1): no arrays or intervals; ISO timestamps compare as text.
+      const list = ids.map((_, i) => `$${i + 1}`).join(", ");
+      const iso = (expr: string, shift: string) => `strftime('%Y-%m-%dT%H:%M:%fZ', ${expr}, '${shift}')`;
+      return db.query(
+        `SELECT id, ${STORY_KEY} AS story_key, title, source_name, summary_en FROM "${t}"
+         WHERE story_id IS NOT NULL AND id NOT IN (${list})
+           AND published_at >= ${iso(`(SELECT min(published_at) FROM "${t}" WHERE id IN (${list}))`, "-3 days")}
+           AND published_at <= ${iso(`(SELECT max(published_at) FROM "${t}" WHERE id IN (${list}))`, "+1 day")}
+         ORDER BY published_at DESC LIMIT 40`,
+        ids
+      );
+    })()
+    : await db.query(
+      `SELECT id, ${STORY_KEY} AS story_key, title, source_name, summary_en FROM "${t}"
+       WHERE story_id IS NOT NULL AND id <> ALL($1::uuid[])
+         AND published_at >= (SELECT min(published_at) FROM "${t}" WHERE id = ANY($1::uuid[])) - interval '3 days'
+         AND published_at <= (SELECT max(published_at) FROM "${t}" WHERE id = ANY($1::uuid[])) + interval '1 day'
+       ORDER BY published_at DESC LIMIT 40`,
+      [ids]
+    )).rows as Candidate[];
 
   const brief = (c: Candidate) => `${c.title} — ${c.source_name}${c.summary_en ? `: ${c.summary_en.slice(0, 160)}` : ""}`;
   const payload = {

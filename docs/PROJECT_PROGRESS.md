@@ -414,3 +414,11 @@ Deployment method: Cloudflare Workers Builds (Git integration) deploys every pus
 - AI summaries, Arabic translations, relevance scoring, and product opportunity analysis should not be represented as AI-generated unless an enrichment process has actually run and populated those fields.
 
 **Current milestone:** ProductPulse is live: scheduled RSS-to-Neon ingestion, plus a Cloudflare Worker at https://productpulse.crassdart.workers.dev serving the dashboard, read-only API, and MCP endpoint, deployed automatically from `main`. The next milestone is ChatGPT registration and live UI validation.
+
+## Cloudflare D1 stand-in and server-side Substack post (29 December 2026)
+
+- **Why:** Neon's free plan ran out of its monthly compute allowance on 27 December 2026 (Neon's alert email), so every database call failed and the daily posts stopped.
+- **D1:** the Worker can now run on Cloudflare D1 (SQLite) through the same queries (`src/d1.ts` translates the Postgres-specific parts; the few queries that need real SQLite syntax branch on `isSqlite`). `DB_PRIMARY` selects the database: `neon`, `d1`, or `auto` (Neon, falling back to D1 when Neon fails). Without a `d1_databases` binding named `DB` the Worker always uses Neon. D1 creates its tables on first use. Offline check: `npx tsx scripts/test-d1.ts`.
+- **Plan:** run on D1 until Neon's allowance resets, then switch back to Neon, copy the articles collected in D1 into Neon, keep D1 as a backup (`auto`), and reduce how often Neon is woken.
+- **Substack:** the 07:00 UTC enrichment run (09:00 Cairo in winter, 10:00 Riyadh) publishes the daily bilingual post (`src/substack.ts`) when `SUBSTACK_ENABLED` is `"true"` and the secret `SUBSTACK_COOKIE` holds the owner's Substack session. Substack has no official API; this uses the editor's web endpoints and stops working when the session expires. Admin routes (same key as LinkedIn): `GET /substack/status`, `GET /substack/preview`, `POST /substack/draft` (unpublished test draft), `POST /substack/post`. The desktop routine at 09:30 Cairo stays as a fallback: it skips the day when the post is already published.
+- **LinkedIn on D1:** the LinkedIn connection is stored in the database, so on D1 it needs one reconnect at `/linkedin/connect?key=…`.

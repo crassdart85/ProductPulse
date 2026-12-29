@@ -1,5 +1,6 @@
 import * as z from "zod/v4";
 import { assertTableName, type Queryable } from "./articles.js";
+import { isSqlite } from "./d1.js";
 
 /**
  * Runtime-neutral AI enrichment: fills Arabic summaries, "why it matters",
@@ -194,6 +195,7 @@ const ENRICH_COLUMNS = ["enriched_at", "enrich_attempts", "enrich_model", "enric
  * Checks the catalog first: ALTER TABLE takes an exclusive lock even when it changes nothing.
  */
 export async function ensureEnrichmentColumns(db: Queryable, table: string): Promise<void> {
+  if (isSqlite(db)) return; // the D1 schema is created complete (src/d1.ts)
   const t = assertTableName(table);
   const { rows } = await db.query(
     `SELECT count(*)::int AS n FROM information_schema.columns
@@ -224,6 +226,7 @@ const PLACEHOLDER_SQL = `'^[[:space:].…·_?*–—-]+$'`;
  * put the article back in the enrichment queue with fresh attempts. Cheap no-op once nothing matches.
  */
 export async function requeuePlaceholderRows(db: Queryable, table: string): Promise<void> {
+  if (isSqlite(db)) return; // no regex operator on SQLite; D1 never held pre-check placeholder rows
   const t = assertTableName(table);
   const blanks = ANALYSIS_FIELDS.map((f) => `"${f}" = CASE WHEN "${f}" ~ ${PLACEHOLDER_SQL} THEN '' ELSE "${f}" END`);
   const any = ANALYSIS_FIELDS.map((f) => `"${f}" ~ ${PLACEHOLDER_SQL}`).join(" OR ");
@@ -301,7 +304,7 @@ export async function enrichmentStatus(db: Queryable, table: string) {
        count(*) FILTER (WHERE enriched_at IS NOT NULL)::int AS enriched,
        count(*) FILTER (WHERE enriched_at IS NULL AND enrich_attempts < $1)::int AS pending,
        count(*) FILTER (WHERE enriched_at IS NULL AND enrich_attempts >= $1)::int AS gave_up,
-       count(*) FILTER (WHERE cardinality(tags) > 0)::int AS tagged,
+       count(*) FILTER (WHERE ${isSqlite(db) ? "json_array_length(tags)" : "cardinality(tags)"} > 0)::int AS tagged,
        max(enriched_at) AS last_enriched_at,
        max(created_at) AS last_article_added_at
      FROM "${t}"`,

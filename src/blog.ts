@@ -2,6 +2,7 @@ import * as z from "zod/v4";
 import { alsoCoveredSql, assertTableName, coverageBySource, LEAD_ORDER, STORY_KEY, type Queryable } from "./articles.js";
 import { ENRICH_MODEL, ensureEnrichmentColumns, extractJson, isCapacityError, isPlaceholder, responseText, type AiRunner } from "./enrich.js";
 import type { Article } from "./types.js";
+import { isSqlite } from "./d1.js";
 
 /**
  * The ProductPulse blog: one automatic daily briefing post per day (Riyadh time),
@@ -44,8 +45,17 @@ const ARTICLE_FIELDS = `r.title, r.url, r.source_name, r.published_at, r.descrip
  * One row per story (its lead article), with the day the story first appeared (Riyadh time).
  * A story is shown once, on its first day; later articles about it appear under "also covered by".
  */
-function storiesCte(table: string, fromDayExpr: string): string {
+function storiesCte(table: string, fromDayExpr: string, sqlite = false): string {
   const t = assertTableName(table);
+  if (sqlite) {
+    // SQLite (D1): timestamps are ISO text; Riyadh is UTC+3 all year (no daylight saving).
+    return `WITH s AS (
+    SELECT *, ${STORY_KEY} AS story_key,
+      date(min(published_at) OVER (PARTITION BY ${STORY_KEY}), '+3 hours') AS story_day,
+      row_number() OVER (PARTITION BY ${STORY_KEY} ORDER BY ${LEAD_ORDER}) AS story_rank
+    FROM "${t}" WHERE published_at IS NOT NULL AND published_at >= date(${fromDayExpr}, '-10 days')
+  )`;
+  }
   return `WITH s AS (
     SELECT *, ${STORY_KEY} AS story_key,
       to_char(((min(published_at) OVER (PARTITION BY ${STORY_KEY})) AT TIME ZONE '${TIME_ZONE}')::date, 'YYYY-MM-DD') AS story_day,
@@ -73,6 +83,18 @@ export function isDay(value: string): boolean {
 }
 
 export async function listDays(db: Queryable, table: string, limit = 30): Promise<DayEntry[]> {
+  if (isSqlite(db)) {
+    const { rows } = await db.query(
+      `${storiesCte(table, `date('now', '+3 hours', '-' || ($1 + 20) || ' days')`, true)}
+       SELECT story_day AS day, count(*) AS count,
+              sum(CASE WHEN enriched_at IS NOT NULL THEN 1 ELSE 0 END) AS enriched,
+              (SELECT h.title FROM s h WHERE h.story_rank = 1 AND h.story_day = s.story_day ORDER BY ${RANK} LIMIT 1) AS headline
+       FROM s WHERE story_rank = 1
+       GROUP BY story_day ORDER BY story_day DESC LIMIT $1`,
+      [limit]
+    );
+    return rows as DayEntry[];
+  }
   return withStoryColumns(db, table, async () => {
     const { rows } = await db.query(
       `${storiesCte(table, `(now() AT TIME ZONE '${TIME_ZONE}')::date - ($1::int + 20)`)}
@@ -90,8 +112,8 @@ export async function listDays(db: Queryable, table: string, limit = 30): Promis
 export async function articlesForDay(db: Queryable, table: string, day: string): Promise<BlogArticle[]> {
   return withStoryColumns(db, table, async () => {
     const { rows } = await db.query(
-      `${storiesCte(table, "$1::text")}
-       SELECT ${ARTICLE_FIELDS}, ${alsoCoveredSql(table)} AS also_covered
+      `${storiesCte(table, "$1::text", isSqlite(db))}
+       SELECT ${ARTICLE_FIELDS}, ${alsoCoveredSql(table, isSqlite(db))} AS also_covered
        FROM s r WHERE r.story_rank = 1 AND r.story_day = $1::text
        ORDER BY ${RANK_R()} LIMIT 40`,
       [day]
@@ -104,10 +126,12 @@ export async function articlesForDay(db: Queryable, table: string, day: string):
 export async function articlesForWeek(db: Queryable, table: string, endDay: string, limit = 8): Promise<BlogArticle[]> {
   return withStoryColumns(db, table, async () => {
     const { rows } = await db.query(
-      `${storiesCte(table, "$1::text")}
-       SELECT ${ARTICLE_FIELDS}, ${alsoCoveredSql(table)} AS also_covered
+      `${storiesCte(table, "$1::text", isSqlite(db))}
+       SELECT ${ARTICLE_FIELDS}, ${alsoCoveredSql(table, isSqlite(db))} AS also_covered
        FROM s r WHERE r.story_rank = 1 AND r.enriched_at IS NOT NULL
-         AND r.story_day::date BETWEEN ($1::text::date - 6) AND $1::text::date
+         AND ${isSqlite(db)
+           ? "r.story_day BETWEEN date($1, '-6 days') AND $1"
+           : "r.story_day::date BETWEEN ($1::text::date - 6) AND $1::text::date"}
        ORDER BY ${RANK_R()} LIMIT $2`,
       [endDay, limit]
     );
@@ -116,6 +140,7 @@ export async function articlesForWeek(db: Queryable, table: string, endDay: stri
 }
 
 async function ensureBlogTable(db: Queryable): Promise<void> {
+  if (isSqlite(db)) return; // created with the rest of the D1 schema
   await db.query(`CREATE TABLE IF NOT EXISTS blog_days (
     day date PRIMARY KEY,
     intro_en text NOT NULL DEFAULT '', intro_ar text NOT NULL DEFAULT '',
@@ -369,6 +394,64 @@ function weeklyDigest(endDay: string, articles: BlogArticle[], lang: Lang, kind:
 ${articles.map((a) => articleHtml(a, lang, true)).join("<hr>")}
 <p><em>${esc(w.aiNote)}</em> — <a href="${SITE}/blog${lang === "ar" ? "?lang=ar" : ""}">${esc(w.blog)}</a></p>`;
   return { title, intro, html };
+}
+
+/** A run of text in a digest block: plain, bold, italic and/or a link. */
+export interface DigestRun { text: string; bold?: boolean; italic?: boolean; href?: string }
+/** One block of the daily digest, in a form any editor format can be built from (used for Substack). */
+export type DigestBlock =
+  | { kind: "heading"; level: 1 | 3; runs: DigestRun[] }
+  | { kind: "paragraph"; runs: DigestRun[] }
+  | { kind: "rule" };
+
+/**
+ * The same content as the daily "Copy for Substack" digest (weeklyDigest with kind "daily"), as blocks.
+ * `both` gives English, a rule, then Arabic (with its own heading); the English heading is left out
+ * because Substack has its own title field.
+ */
+export function dailyDigestBlocks(day: string, articles: BlogArticle[], lang: Lang | "both", dayIntro: DayIntro | null = null): DigestBlock[] {
+  const one = (l: Lang, withHeading: boolean): DigestBlock[] => {
+    const w = WORDS[l];
+    const title = l === "ar" ? `موجز ProductPulse اليومي: ${formatDay(day, l)}` : `ProductPulse Daily: ${formatDay(day, l)}`;
+    const intro = dayIntro?.[`intro_${l}`] || (l === "ar"
+      ? "أهم أخبار الذكاء الاصطناعي والتقنية وإدارة المنتجات لهذا اليوم، ولماذا تهم مديري المنتجات في منطقتنا."
+      : "The day's most important stories in AI, technology and product management, and why they matter for product managers in our region.");
+    const blocks: DigestBlock[] = [];
+    if (withHeading) blocks.push({ kind: "heading", level: 1, runs: [{ text: title }] });
+    blocks.push({ kind: "paragraph", runs: [{ text: intro, italic: true }] });
+    const takeaway = dayIntro?.[`takeaway_${l}`];
+    if (takeaway) blocks.push({ kind: "paragraph", runs: [{ text: `${w.takeaway}: `, bold: true }, { text: takeaway }] });
+    articles.forEach((a, i) => {
+      if (i > 0) blocks.push({ kind: "rule" });
+      const url = safeUrl(a.url);
+      const link = url === "#" ? undefined : url;
+      blocks.push({ kind: "heading", level: 3, runs: [{ text: a.title, href: link }] });
+      blocks.push({ kind: "paragraph", runs: [{ text: a.source_name, bold: true },
+        ...(a.importance === "high" ? [{ text: l === "ar" ? " · مهم" : " · High importance" }] : [])] });
+      const summary = clip(pick(a, "summary", l) || real(a.description), 320);
+      if (summary) blocks.push({ kind: "paragraph", runs: [{ text: summary }] });
+      const why = pick(a, "why_it_matters", l);
+      if (why) blocks.push({ kind: "paragraph", runs: [{ text: `${w.why}: `, bold: true }, { text: why }] });
+      const opp = pick(a, "product_opportunity", l);
+      if (opp) blocks.push({ kind: "paragraph", runs: [{ text: `✦ ${w.opportunity}: `, bold: true }, { text: opp }] });
+      if (a.also_covered?.length) {
+        const runs: DigestRun[] = [{ text: `${w.alsoCovered}: ` }];
+        coverageBySource(a.also_covered).forEach((o, j) => {
+          if (j > 0) runs.push({ text: " · " });
+          const href = safeUrl(o.url);
+          runs.push({ text: o.source, href: href === "#" ? undefined : href });
+          if (o.count > 1) runs.push({ text: ` ×${o.count}` });
+        });
+        blocks.push({ kind: "paragraph", runs });
+      }
+      if (link) blocks.push({ kind: "paragraph", runs: [{ text: `${w.read} →`, href: link }] });
+    });
+    blocks.push({ kind: "paragraph", runs: [{ text: w.aiNote, italic: true }, { text: " — " },
+      { text: w.blog, href: `${SITE}/blog${l === "ar" ? "?lang=ar" : ""}` }] });
+    return blocks;
+  };
+  if (lang === "both") return [...one("en", false), { kind: "rule" }, ...one("ar", true)];
+  return one(lang, false);
 }
 
 /**

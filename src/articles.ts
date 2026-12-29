@@ -1,10 +1,11 @@
 import type { Article } from "./types.js";
+import { isSqlite, SQLITE_MAX_PARAMS } from "./d1.js";
 
 
 /**
  * Runtime-neutral article queries and formatting.
- * Used by the Node/Express server (pg Pool) and the Cloudflare Worker (pg Client over Hyperdrive),
- * so this module must not import Node-only APIs.
+ * Used by the Node/Express server (pg Pool) and the Cloudflare Worker (pg Client over Hyperdrive,
+ * or Cloudflare D1 via src/d1.ts), so this module must not import Node-only APIs.
  */
 
 export interface Queryable {
@@ -53,9 +54,13 @@ export interface AlsoCovered {
   url: string;
 }
 
-/** SQL for the other articles of the same story as row alias `r` (JSON array, or NULL). */
-export function alsoCoveredSql(table: string): string {
+/** SQL for the other articles of the same story as row alias `r` (JSON array; NULL on Postgres, [] on SQLite when none). */
+export function alsoCoveredSql(table: string, sqlite = false): string {
   const t = assertTableName(table);
+  if (sqlite) {
+    return `(SELECT json_group_array(json_object('source', o.source_name, 'title', o.title, 'url', o.url))
+             FROM "${t}" o WHERE COALESCE(o.story_id, o.id) = r.story_key AND o.id <> r.id)`;
+  }
   return `(SELECT json_agg(json_build_object('source', o.source_name, 'title', o.title, 'url', o.url) ORDER BY o.published_at)
            FROM "${t}" o WHERE COALESCE(o.story_id, o.id) = r.story_key AND o.id <> r.id)`;
 }
@@ -105,7 +110,7 @@ export async function selectArticles(db: Queryable, table: string, options: Arti
                 row_number() OVER (PARTITION BY ${STORY_KEY} ORDER BY ${LEAD_ORDER}) AS story_rank
          FROM "${t}" ${where}
        )
-       SELECT ${ARTICLE_COLUMNS.replace(/(^|,\s*)(\w+)/g, "$1r.$2")}, ${alsoCoveredSql(t)} AS also_covered
+       SELECT ${ARTICLE_COLUMNS.replace(/(^|,\s*)(\w+)/g, "$1r.$2")}, ${alsoCoveredSql(t, isSqlite(db))} AS also_covered
        FROM ranked r WHERE r.story_rank = 1
        ORDER BY r.published_at DESC NULLS LAST, r.created_at DESC
        LIMIT $${values.length}`,
@@ -173,20 +178,24 @@ const INSERT_COLUMNS = [
 /** Inserts new articles; existing URLs are skipped. Returns the number of new rows. */
 export async function insertArticles(db: Queryable, table: string, articles: Article[]): Promise<number> {
   const t = assertTableName(table);
+  // Postgres generates ids itself; SQLite (D1) gets a UUID from here.
+  const sqlite = isSqlite(db);
+  const columns: string[] = sqlite ? ["id", ...INSERT_COLUMNS] : [...INSERT_COLUMNS];
+  // Small batches keep SQL statements and parameter counts bounded (D1 allows 100 parameters).
+  const batchSize = sqlite ? Math.floor(SQLITE_MAX_PARAMS / columns.length) : 50;
   let saved = 0;
-  // Small batches keep SQL statements and parameter counts bounded.
-  for (let offset = 0; offset < articles.length; offset += 50) {
-    const batch = articles.slice(offset, offset + 50);
+  for (let offset = 0; offset < articles.length; offset += batchSize) {
+    const batch = articles.slice(offset, offset + batchSize);
     const values: unknown[] = [];
     const rows = batch.map((article, rowIndex) => {
-      const placeholders = INSERT_COLUMNS.map((column, columnIndex) => {
-        values.push(article[column]);
-        return `$${rowIndex * INSERT_COLUMNS.length + columnIndex + 1}`;
+      const placeholders = columns.map((column, columnIndex) => {
+        values.push(column === "id" ? crypto.randomUUID() : article[column as (typeof INSERT_COLUMNS)[number]]);
+        return `$${rowIndex * columns.length + columnIndex + 1}`;
       });
       return `(${placeholders.join(", ")})`;
     });
     const result = await db.query(
-      `INSERT INTO "${t}" (${INSERT_COLUMNS.map((c) => `"${c}"`).join(", ")})
+      `INSERT INTO "${t}" (${columns.map((c) => `"${c}"`).join(", ")})
        VALUES ${rows.join(", ")}
        ON CONFLICT ("url") DO NOTHING
        RETURNING id`,
@@ -203,11 +212,16 @@ export async function insertArticles(db: Queryable, table: string, articles: Art
  */
 export async function recordRun(db: Queryable, job: string, ok: boolean, summary: unknown): Promise<void> {
   try {
-    await db.query(`CREATE TABLE IF NOT EXISTS pipeline_runs (
-      id bigserial PRIMARY KEY, job text NOT NULL, ok boolean NOT NULL,
-      summary jsonb NOT NULL DEFAULT '{}', ran_at timestamptz NOT NULL DEFAULT now())`);
+    const sqlite = isSqlite(db);
+    if (!sqlite) {
+      await db.query(`CREATE TABLE IF NOT EXISTS pipeline_runs (
+        id bigserial PRIMARY KEY, job text NOT NULL, ok boolean NOT NULL,
+        summary jsonb NOT NULL DEFAULT '{}', ran_at timestamptz NOT NULL DEFAULT now())`);
+    }
     await db.query(`INSERT INTO pipeline_runs (job, ok, summary) VALUES ($1, $2, $3)`, [job, ok, JSON.stringify(summary ?? {})]);
-    await db.query(`DELETE FROM pipeline_runs WHERE ran_at < now() - interval '7 days'`);
+    await db.query(sqlite
+      ? `DELETE FROM pipeline_runs WHERE ran_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-7 days')`
+      : `DELETE FROM pipeline_runs WHERE ran_at < now() - interval '7 days'`);
   } catch (error) {
     console.error("[ProductPulse] could not record run:", error instanceof Error ? error.message : error);
   }
@@ -216,8 +230,10 @@ export async function recordRun(db: Queryable, job: string, ok: boolean, summary
 /** Latest run of each job, for the public status endpoint. Returns [] before the first run. */
 export async function latestRuns(db: Queryable): Promise<unknown[]> {
   try {
-    const { rows } = await db.query(`SELECT DISTINCT ON (job) job, ok, ran_at, summary
-      FROM pipeline_runs ORDER BY job, ran_at DESC`);
+    // Works on Postgres and SQLite (no DISTINCT ON).
+    const { rows } = await db.query(`SELECT job, ok, ran_at, summary FROM (
+        SELECT job, ok, ran_at, summary, row_number() OVER (PARTITION BY job ORDER BY ran_at DESC, id DESC) AS rn FROM pipeline_runs
+      ) latest WHERE rn = 1 ORDER BY job`);
     return rows;
   } catch {
     return [];

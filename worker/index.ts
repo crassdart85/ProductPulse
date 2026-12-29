@@ -1,6 +1,7 @@
 import { Client } from "pg";
 import { createMcpHandler } from "@modelcontextprotocol/server";
-import { buildBriefing, clampInt, latestRuns, recordRun, selectArticles, trendingTopics, type ArticleQuery } from "../src/articles.js";
+import { buildBriefing, clampInt, latestRuns, recordRun, selectArticles, trendingTopics, type ArticleQuery, type Queryable } from "../src/articles.js";
+import { d1Queryable, ensureSqliteSchema, type D1Like } from "../src/d1.js";
 import { createProductPulseServer, SERVER_VERSION } from "../src/mcp.js";
 import { enrichmentStatus, enrichPending, type AiRunner } from "../src/enrich.js";
 import { ingestSources } from "../src/feeds.js";
@@ -13,9 +14,19 @@ import { SOURCES } from "../src/sources.js";
 import {
   completeConnection, connectUrl, credentialCheck, keyMatches, linkedInConfigured, linkedInStatus, postDailyToLinkedIn, type LinkedInEnv
 } from "../src/linkedin.js";
+import {
+  buildDailySubstackPost, createTestDraft, ensureSubstackTable, postDailyToSubstack, substackConfigured, substackStatus, type SubstackEnv
+} from "../src/substack.js";
 
-interface Env extends LinkedInEnv {
+interface Env extends LinkedInEnv, SubstackEnv {
   HYPERDRIVE?: { connectionString: string };
+  /** Cloudflare D1 database (SQLite): stand-in and backup for Neon. */
+  DB?: D1Like;
+  /**
+   * Which database the Worker uses: "neon" (default), "d1", or "auto" (Neon, falling back to D1 when
+   * Neon fails, e.g. when its monthly compute allowance runs out).
+   */
+  DB_PRIMARY?: string;
   ASSETS: { fetch(request: Request): Promise<Response> };
   AI?: AiRunner;
   ENRICH_BATCH_SIZE?: string;
@@ -26,6 +37,15 @@ interface Env extends LinkedInEnv {
 const INGEST_CRON = "7,22,37,52 * * * *";
 /** Must match the LinkedIn schedule in wrangler.jsonc: 07:30 UTC = 09:30 Cairo (winter) / 10:30 Riyadh. */
 const LINKEDIN_CRON = "30 7 * * *";
+/**
+ * The daily Substack post runs in the 07:00 UTC enrichment slot (09:00 Cairo in winter, 10:00 Riyadh),
+ * so it needs no cron trigger of its own (the Free plan allows only a few per account).
+ */
+const SUBSTACK_UTC_HOUR = 7;
+const isSubstackSlot = (scheduledTime: number) => {
+  const t = new Date(scheduledTime);
+  return t.getUTCHours() === SUBSTACK_UTC_HOUR && t.getUTCMinutes() < 15;
+};
 
 interface ScheduledContext {
   waitUntil(promise: Promise<unknown>): void;
@@ -51,8 +71,30 @@ const MCP_CORS: Record<string, string> = {
   "access-control-expose-headers": "mcp-session-id, mcp-protocol-version"
 };
 
-/** Opens one short-lived connection per call. Hyperdrive pools the real connections to Neon. */
-async function withDatabase<T>(env: Env, callback: (client: Client) => Promise<T>): Promise<T> {
+type DatabaseMode = "neon" | "d1" | "auto";
+
+function databaseMode(env: Env): DatabaseMode {
+  const mode = (env.DB_PRIMARY ?? "neon").trim().toLowerCase();
+  if ((mode === "d1" || mode === "auto") && env.DB) return mode;
+  return "neon";
+}
+
+let d1Schema: Promise<void> | null = null;
+
+/** D1 as a Queryable, with its tables created once per Worker isolate. */
+async function openD1(env: Env): Promise<Queryable> {
+  if (!env.DB) throw new Error("D1 binding DB is not configured");
+  const db = d1Queryable(env.DB);
+  d1Schema ??= ensureSqliteSchema(db, TABLE).catch((error) => {
+    d1Schema = null;
+    throw error;
+  });
+  await d1Schema;
+  return db;
+}
+
+/** Opens one short-lived Neon connection per call. Hyperdrive pools the real connections to Neon. */
+async function withNeon<T>(env: Env, callback: (db: Queryable) => Promise<T>): Promise<T> {
   if (!env.HYPERDRIVE?.connectionString) throw new Error("Hyperdrive is not configured");
   const client = new Client({ connectionString: env.HYPERDRIVE.connectionString });
   await client.connect();
@@ -60,6 +102,22 @@ async function withDatabase<T>(env: Env, callback: (client: Client) => Promise<T
     return await callback(client);
   } finally {
     await client.end();
+  }
+}
+
+/**
+ * Runs `callback` against the active database (DB_PRIMARY). In "auto" mode a Neon failure retries the
+ * whole callback on D1, so callbacks must be safe to run twice (every job here is idempotent).
+ */
+async function withDatabase<T>(env: Env, callback: (db: Queryable) => Promise<T>): Promise<T> {
+  const mode = databaseMode(env);
+  if (mode === "d1") return callback(await openD1(env));
+  if (mode === "neon") return withNeon(env, callback);
+  try {
+    return await withNeon(env, callback);
+  } catch (error) {
+    console.warn("[ProductPulse db] Neon failed, using D1:", error instanceof Error ? error.message : error);
+    return callback(await openD1(env));
   }
 }
 
@@ -243,6 +301,53 @@ async function runLinkedIn(env: Env): Promise<void> {
   });
 }
 
+/** Cron: publish today's bilingual post on Substack (once per day; needs SUBSTACK_ENABLED=true). */
+async function runSubstack(env: Env): Promise<void> {
+  if (!substackConfigured(env)) {
+    console.warn("[ProductPulse substack] SUBSTACK_COOKIE not set; skipping");
+    return;
+  }
+  await withDatabase(env, async (client) => {
+    try {
+      if (databaseMode(env) === "neon") await ensureSubstackTable(client);
+      const result = await postDailyToSubstack(client, env, TABLE);
+      console.log("[ProductPulse substack]", JSON.stringify(result));
+      await recordRun(client, "substack", result.status === "published" || /already|no analysed|disabled/.test(result.reason), result);
+    } catch (error) {
+      await recordRun(client, "substack", false, { error: String(error instanceof Error ? error.message : error).slice(0, 300) });
+      throw error;
+    }
+  });
+}
+
+/**
+ * Admin routes (x-admin-key header or ?key=, same key as LinkedIn):
+ * GET /substack/status, GET /substack/preview, POST /substack/draft (unpublished test), POST /substack/post[?force=1].
+ */
+async function substack(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const key = request.headers.get("x-admin-key") ?? url.searchParams.get("key");
+  if (!keyMatches(env, key)) return json({ error: "Not found" }, 404);
+  const prepare = async (c: Queryable) => {
+    if (databaseMode(env) === "neon") await ensureSubstackTable(c);
+  };
+  if (url.pathname === "/substack/status" && request.method === "GET") {
+    return json(await withDatabase(env, async (c) => (await prepare(c), substackStatus(c, env))));
+  }
+  if (url.pathname === "/substack/preview" && request.method === "GET") {
+    return json(await withDatabase(env, (c) => buildDailySubstackPost(c, TABLE)));
+  }
+  if (!substackConfigured(env)) return json({ error: "SUBSTACK_COOKIE is not set" }, 503);
+  if (url.pathname === "/substack/draft" && request.method === "POST") {
+    return json(await withDatabase(env, (c) => createTestDraft(c, env, TABLE)));
+  }
+  if (url.pathname === "/substack/post" && request.method === "POST") {
+    const force = url.searchParams.get("force") === "1";
+    return json(await withDatabase(env, async (c) => (await prepare(c), postDailyToSubstack(c, env, TABLE, { force }))));
+  }
+  return json({ error: "Not found" }, 404);
+}
+
 /** /linkedin/connect, /linkedin/callback, /linkedin/status, /linkedin/preview, POST /linkedin/post. */
 async function linkedin(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
@@ -323,7 +428,13 @@ export default {
     console.log("[ProductPulse cron]", controller.cron);
     if (controller.cron === INGEST_CRON) await runIngestion(env, controller.scheduledTime ?? Date.now());
     else if (controller.cron === LINKEDIN_CRON) await runLinkedIn(env);
-    else await runEnrichment(env);
+    else {
+      if (isSubstackSlot(controller.scheduledTime ?? Date.now())) {
+        // Logged and recorded inside; a Substack failure must not stop enrichment.
+        await runSubstack(env).catch((error) => console.error("[ProductPulse substack]", error));
+      }
+      await runEnrichment(env);
+    }
   },
 
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -331,6 +442,7 @@ export default {
     try {
       if (url.pathname === "/mcp") return await mcp(request, env);
       if (url.pathname.startsWith("/linkedin/")) return await linkedin(request, env);
+      if (url.pathname.startsWith("/substack/")) return await substack(request, env);
 
       if (request.method !== "GET" && request.method !== "HEAD") {
         return json({ error: "Method not allowed" }, 405);
@@ -342,6 +454,8 @@ export default {
           version: SERVER_VERSION,
           runtime: "cloudflare-workers",
           database: env.HYPERDRIVE?.connectionString ? "hyperdrive-bound" : "not-configured",
+          databaseMode: databaseMode(env),
+          d1: env.DB ? "bound" : "not-configured",
           enrichment: env.AI ? "workers-ai" : "not-configured",
           mcp: "/mcp"
         });
