@@ -34,6 +34,14 @@
   // Keep variables added in the Cloudflare dashboard (e.g. LINKEDIN_*) when deploying.
   // Secrets (type "Secret") are always kept; plain-text dashboard variables are not without this.
   "keep_vars": true,
+  // Cloudflare D1 (SQLite): stand-in for Neon while DB_PRIMARY is "d1", and the backup for "auto".
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "productpulse",
+      "database_id": "dbd5102f-2510-433b-a8ff-da94bc19d45e"
+    }
+  ],
   "hyperdrive": [
     {
       "binding": "HYPERDRIVE",
